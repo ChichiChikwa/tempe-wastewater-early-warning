@@ -1,0 +1,154 @@
+---
+title: "Kaggle_ML"
+format: pdf
+author : chisunta
+---
+
+```{r}
+train <- read.csv("~/Desktop/Graduate School/Statistical Programming in R/Final Project/tempe-wastewater-early-warning/data/raw/train.csv")
+```
+
+```{r}
+head(train, n =5)
+```
+```{r}
+str(train)
+```
+```{r}
+names(train)
+```
+## Response variable is call priority level coded as priority in data
+
+```{r}
+#distribution of call priorities
+summary(train$Priority)
+```
+
+```{r}
+#other numeric variables
+numeric_variables <- train[ ,c("OccurrenceYear", "OccurrenceMonth", "OccurrenceHour", "OccurrenceWeek", "OccurrenceDatePart")]
+```
+
+
+```{r}
+summary(numeric_variables)
+```
+
+50% are below or equal to week 16 of the year. At week 16 we have at least 50%.
+
+```{r}
+sum(!complete.cases(train))
+sum(!complete.cases(train)) / 386456 
+dim(train)
+sum(is.na(train))
+```
+
+```{r}
+colSums(is.na(train))
+```
+
+CensusTractID, PostalCode, Longitude and Latitude
+
+
+```{r}
+sapply(train, function(x) length(unique(x)))
+```
+
+```{r}
+#| label: categorical
+
+cat_vars <- c("OccurrenceWeekday", "Zone", "ReportDistrict", "OccurrenceYear",
+              "CallReceivedType", "CallReceivedGroup", "InitialCaseTypeGroup")
+
+train[cat_vars] <- lapply(train[cat_vars], factor)
+
+# Optional: put weekdays in calendar order instead of alphabetical
+train$OccurrenceWeekday <- factor(train$OccurrenceWeekday,
+  levels = c("Monday", "Tuesday", "Wednesday", "Thursday",
+             "Friday", "Saturday", "Sunday"))
+```
+
+
+
+
+```{r}
+#| label: tbl-q1-cat-pct
+#| tbl-cap: !expr paste0("Percentage distribution of categorical call characteristics (n = ", format(nrow(train), big.mark = ","), ")")
+#| tbl-subcap: ["Weekday", "Zone", "Report district", "Year", "Call received type", "Call received group", "Initial case type group"]
+#| layout-ncol: 2
+
+pct_tab <- function(x, label) {
+  knitr::kable(round(100 * prop.table(table(x, useNA = "ifany")), 1),
+               col.names = c(label, "%"))
+}
+
+pct_tab(train$OccurrenceWeekday,    "Weekday")
+#pct_tab(train$Zone,                 "Zone")
+pct_tab(train$ReportDistrict,       "Report district")
+pct_tab(train$OccurrenceYear,       "Year")
+pct_tab(train$CallReceivedType,     "Call received type")
+pct_tab(train$CallReceivedGroup,    "Call received group")
+pct_tab(train$InitialCaseTypeGroup, "Initial case type group")
+```
+```{r}
+#| label: fig-q1-bar
+#| fig-cap: "Distributions of categorical call characteristics"
+#| fig-width: 12
+#| fig-height: 8
+
+par(mfrow = c(2, 3), mar = c(9, 4, 3, 1))
+
+barplot(table(train$OccurrenceWeekday),    main = "Weekday",
+        ylab = "Count", las = 2)
+barplot(sort(table(train$ReportDistrict), decreasing = TRUE),
+        main = "Report district", ylab = "Count", las = 2, cex.names = 0.6)
+barplot(table(train$OccurrenceYear),       main = "Year",
+        ylab = "Count", las = 2)
+barplot(table(train$CallReceivedType),     main = "Call received type",
+        ylab = "Count", las = 2, cex.names = 0.7)
+barplot(table(train$CallReceivedGroup),    main = "Call received group",
+        ylab = "Count", las = 2, cex.names = 0.7)
+barplot(sort(table(train$InitialCaseTypeGroup), decreasing = TRUE),
+        main = "Initial case type group", ylab = "Count", las = 2, cex.names = 0.6)
+
+par(mfrow = c(1, 1), mar = c(5, 4, 4, 2))
+```
+## Priority by Initial case type 
+```{r}
+#| label: tbl-case-priority
+#| tbl-cap: "Initial case type group by priority (row %)"
+
+tab <- table(train$InitialCaseTypeGroup, train$Priority)
+knitr::kable(round(100 * prop.table(tab, margin = 1), 1))
+```
+
+```{r}
+#| label: fig-case-priority
+#| fig-cap: "Priority distribution within each initial case type group"
+#| fig-width: 10
+#| fig-height: 6
+
+tab <- table(train$Priority, train$InitialCaseTypeGroup)
+prop <- prop.table(tab, margin = 2)
+
+par(mar = c(10, 4, 3, 8), xpd = TRUE)
+barplot(prop, col = hcl.colors(nrow(prop), "Blues 3"),
+        las = 2, cex.names = 0.7, ylab = "Proportion",
+        main = "Priority by initial case type group")
+legend("topright", inset = c(-0.12, 0), legend = rownames(prop),
+       fill = hcl.colors(nrow(prop), "Blues 3"), title = "Priority", bty = "n")
+par(mar = c(5, 4, 4, 2), xpd = FALSE)
+```
+```{r}
+tab <- table(train$CallReceivedType,train$Priority)
+prop <- prop.table(tab, margin = 2)
+
+par(mar = c(10, 4, 3, 8), xpd = TRUE)
+barplot(prop, col = hcl.colors(nrow(prop), "Blues 3"),
+        las = 2, cex.names = 0.7, ylab = "Proportion",
+        main = "Priority by CallReceivedType")
+legend("topright", inset = c(-0.12, 0), legend = rownames(prop),
+       fill = hcl.colors(nrow(prop), "Blues 3"), title = "Priority", bty = "n")
+par(mar = c(5, 4, 4, 2), xpd = FALSE)
+```
+
