@@ -7,7 +7,13 @@ output: pdf_document
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE)
-read.csv("/Users/emilyhan/Documents/Masters/Data4Good/kaggle/data/raw/train.csv")
-getwd()
+train <- read.csv("/Users/emilyhan/Documents/Masters/Data4Good/kaggle/data/raw/train.csv")
 ```
 
+## EDA
+
+```{r}
+knitr::kable(table(train$OccurrenceYear))
+
+
+```
