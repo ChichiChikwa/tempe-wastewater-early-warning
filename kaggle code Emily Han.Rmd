@@ -109,6 +109,20 @@ barplot(prop.table(table(train$InitialCaseTypeGroup, train$Priority),
         xlab = "Priority",
         ylab = "Proportion",
         main = "Proportion of Call Type (initial) based on Priority Level")
+factor(train$CharacterArea)
+barplot(prop.table(table(train$CharacterArea, train$Priority),
+                   margin = 2),
+        legend.text = TRUE,
+        args.legend = list(
+          x = "topright",
+          cex = 0.5,
+          bty = "n"
+        ),
+        col = rainbow(length(unique(train$CharacterArea))),
+        xlab = "Priority",
+        ylab = "Proportion",
+        main = "Proportion of Area based on Priority Level")
+
 
 knitr::kable(table(train$CharacterArea),
              col.names = c("Area", "Frequency"))
@@ -118,4 +132,8 @@ knitr::kable(table(train$CharacterArea),
         #col = "#E9C46A",
         #las = 2,
         #cex.names = 0.6)
+
+
+## predictors: initial case type group, call recieved type, occurrence hour, occurrence year, 
+## occurrence month, character area
 ```
