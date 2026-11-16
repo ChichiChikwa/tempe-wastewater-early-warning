@@ -13,7 +13,109 @@ train <- read.csv("/Users/emilyhan/Documents/Masters/Data4Good/kaggle/data/raw/t
 ## EDA
 
 ```{r}
-knitr::kable(table(train$OccurrenceYear))
+str(train)
+par(mfrow = c(2, 2))
+knitr::kable(table(train$OccurrenceYear),
+             col.names = c("Year", "Frequency"))
+barplot(table(train$OccurrenceYear),
+        main = "Call Occurrence Year",
+        xlab = "Year",
+        col = "#E9C46A")
 
+knitr::kable(table(train$OccurrenceMonth),
+             col.names = c("Month", "Frequency"))
+barplot(table(train$OccurrenceMonth),
+        main = "Call Occurrence Month",
+        xlab = "Month",
+        col = "#E9C46A")
 
+train$OccurrenceWeekday <- factor(train$OccurrenceWeekday,
+       level = c("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday",
+                 "Friday", "Saturday"))
+knitr::kable(table(train$OccurrenceWeekday),
+             col.names = c("Week Day", "Frequency"))
+barplot(table(train$OccurrenceWeekday),
+        main = "Call Occurrence Weekday",
+        xlab = "Weekday",
+        col = "#E9C46A")
+
+knitr::kable(table(train$Priority),
+             col.names = c("Priority level", "Frequency"))
+barplot(table(train$Priority),
+        main = "Call Priority Level",
+        xlab = "Priority level",
+        col = "#E9C46A")
+
+#knitr::kable(table(train$Zone),
+             #col.names = c("Zone", "Frequency"))
+barplot(table(train$Zone),
+        main = "Call Zone",
+        xlab = "Call Zone",
+        col = "#E9C46A")
+
+knitr::kable(table(train$HowReceived),
+             col.names = c("Received Code", "Frequency"))
+
+knitr::kable(table(train$CallReceivedType),
+             col.names = c("Type of Call", "Frequency"))
+barplot(table(train$CallReceivedType),
+        main = "Call Type",
+        xlab = "Type",
+        col = "#E9C46A")
+
+barplot(table(train$CallReceivedType, train$Priority),
+        legend.text = TRUE,
+        args.legend = list(
+          x = "topright",
+          cex = 0.5,
+          bty = "n"
+        ),
+        col = rainbow(length(unique(train$CallReceivedType))),
+        xlab = "Priority",
+        ylab = "Frequency")
+
+barplot(prop.table(table(train$CallReceivedType, train$Priority),
+                   margin = 2),
+        legend.text = TRUE,
+        args.legend = list(
+          x = "topright",
+          cex = 0.5,
+          bty = "n"
+        ),
+        col = rainbow(length(unique(train$CallReceivedType))),
+        xlab = "Priority",
+        ylab = "Proportion",
+        main = "Proportion of Calls based on Priority Level")
+
+knitr::kable(table(train$InitialCaseTypeGroup),
+             col.names = c("Type of Call (initial)", "Frequency"))
+
+barplot(table(train$InitialCaseTypeGroup),
+        main = "Type of Call (initial)",
+        xlab = "Type",
+        col = "#E9C46A",
+        las = 2,
+        cex.names = 0.7)
+
+barplot(prop.table(table(train$InitialCaseTypeGroup, train$Priority),
+                   margin = 2),
+        legend.text = TRUE,
+        args.legend = list(
+          x = "topright",
+          cex = 0.5,
+          bty = "n"
+        ),
+        col = rainbow(length(unique(train$InitialCaseTypeGroup))),
+        xlab = "Priority",
+        ylab = "Proportion",
+        main = "Proportion of Call Type (initial) based on Priority Level")
+
+knitr::kable(table(train$CharacterArea),
+             col.names = c("Area", "Frequency"))
+#barplot(table(train$CharacterArea),
+        #main = "Area",
+        #xlab = "Area",
+        #col = "#E9C46A",
+        #las = 2,
+        #cex.names = 0.6)
 ```
