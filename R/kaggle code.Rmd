@@ -1,0 +1,13 @@
+---
+title: "kaggle code"
+author: "Emily Han"
+date: "2026-11-16"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+read.csv("/Users/emilyhan/Documents/Masters/Data4Good/kaggle/data/raw/train.csv")
+getwd()
+```
+
