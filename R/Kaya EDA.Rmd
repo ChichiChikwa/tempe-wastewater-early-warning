@@ -9,4 +9,182 @@ output: pdf_document
 knitr::opts_chunk$set(echo = TRUE)
 ```
 
-eda
+```{r}
+train <- read.csv("C:/Users/kdua1/OneDrive/Brown/kaggle/tempe-wastewater-early-warning/data/raw/train.csv")
+```
+
+```{r}
+# Dimensions
+dim(train)
+
+# Column names
+names(train)
+
+# First few observations
+head(train)
+
+# Structure and variable types
+str(train)
+
+# Summary statistics
+summary(train)
+```
+
+```{r}
+# Missing values per column
+missing <- data.frame(
+  Variable = names(train),
+  Missing = colSums(is.na(train)),
+  Missing_Percent = round(colMeans(is.na(train)) * 100, 2)
+)
+
+missing[order(-missing$Missing), ]
+
+# Total number of missing values
+sum(is.na(train))
+
+# Duplicate rows
+sum(duplicated(train))
+
+# Duplicate PrimaryKeys
+sum(duplicated(train$PrimaryKey))
+
+# Number of unique PrimaryKeys
+length(unique(train$PrimaryKey))
+```
+
+```{r}
+library(dplyr)
+library(ggplot2)
+# Frequency of each priority
+table(train$Priority)
+
+# Proportion of each priority
+round(prop.table(table(train$Priority)) * 100, 2)
+
+# Visualize priority distribution
+library(ggplot2)
+
+ggplot(train, aes(x = factor(Priority))) +
+  geom_bar() +
+  labs(
+    title = "Distribution of Call Priority",
+    x = "Priority Level",
+    y = "Number of Calls"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+ggplot(train, aes(x = factor(OccurrenceYear))) +
+  geom_bar(fill = "steelblue") +
+  labs(
+    title = "Number of Calls by Year",
+    x = "Year",
+    y = "Number of Calls"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+ggplot(train, aes(x = factor(
+  OccurrenceMonth,
+  levels = 1:12,
+  labels = month.abb
+))) +
+  geom_bar(fill = "steelblue") +
+  labs(
+    title = "Number of Calls by Month",
+    x = "Month",
+    y = "Number of Calls"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+ggplot(train, aes(
+  x = factor(
+    OccurrenceMonth,
+    levels = 1:12,
+    labels = month.abb
+  ),
+  fill = factor(Priority)
+)) +
+  geom_bar(position = "fill") +
+  labs(
+    title = "Priority Distribution by Month",
+    x = "Month",
+    y = "Proportion of Calls",
+    fill = "Priority"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+ggplot(train, aes(x = OccurrenceHour)) +
+  geom_bar(fill = "steelblue") +
+  scale_x_continuous(breaks = 0:23) +
+  labs(
+    title = "Number of Calls by Hour",
+    x = "Hour of Day",
+    y = "Number of Calls"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+ggplot(train, aes(
+  x = OccurrenceHour,
+  fill = factor(Priority)
+)) +
+  geom_bar(position = "fill") +
+  scale_x_continuous(breaks = 0:23) +
+  labs(
+    title = "Priority Distribution by Hour",
+    x = "Hour of Day",
+    y = "Proportion of Calls",
+    fill = "Priority"
+  ) +
+  theme_minimal()
+```
+EDA takeaway: Priority distributions appear to vary more substantially by hour than by month. Daytime calls tend to have a greater proportion of Priority 3–5 assignments, while overnight calls are predominantly Priority 2. This suggests that time of day could be a useful predictor.
+
+```{r}
+ggplot(train, aes(x = factor(OccurrenceWeekday))) +
+  geom_bar(fill = "steelblue") +
+  labs(
+    title = "Number of Calls by Weekday",
+    x = "Weekday",
+    y = "Number of Calls"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+ggplot(train, aes(
+  x = factor(OccurrenceWeekday),
+  fill = factor(Priority)
+)) +
+  geom_bar(position = "fill") +
+  labs(
+    title = "Priority Distribution by Weekday",
+    x = "Weekday",
+    y = "Proportion of Calls",
+    fill = "Priority"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+ggplot(train, aes(x = factor(OccurrenceDatePart))) +
+  geom_bar(fill = "steelblue") +
+  labs(
+    title = "Number of Calls by Date Part",
+    x = "Date Part",
+    y = "Number of Calls"
+  ) +
+  theme_minimal()
+```
+
+
+
