@@ -186,7 +186,7 @@ ggplot(train, aes(x = factor(OccurrenceDatePart))) +
   theme_minimal()
 ```
 
-have a list of things we want to use as predictors: initialcasetype, group, callreceivedtype, occurencehour, occurenceyear, occurencemonth, characterarea
+have a list of things we want to use as predictors: initialcasetype, group, callreceivedtype, occurencehour, occurenceyear, occurencemonth, charactecrarea
 see how we want to fit the model
 
 next check prop of calls based on prioirty level
