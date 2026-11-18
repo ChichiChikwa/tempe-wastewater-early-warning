@@ -7,6 +7,8 @@ output: pdf_document
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE)
+#install.packages("party")
+library(party)
 train <- read.csv("/Users/emilyhan/Documents/Masters/Data4Good/kaggle/data/raw/train.csv")
 ```
 
@@ -136,4 +138,28 @@ knitr::kable(table(train$CharacterArea),
 
 ## predictors: initial case type group, call recieved type, occurrence hour, occurrence year, 
 ## occurrence month, character area
+# classification problem
 ```
+
+```{r}
+# initial model, restricted
+train$InitialCaseTypeGroup <- factor(train$InitialCaseTypeGroup)
+train$CallReceivedType <- factor(train$CallReceivedType)
+train$CharacterArea <- factor(train$CharacterArea)
+train$Priority <- factor(train$Priority)
+
+fit <- ctree(Priority ~ InitialCaseTypeGroup + CallReceivedType + OccurrenceHour + OccurrenceYear + OccurrenceMonth + CharacterArea, data = train,
+             control = ctree_control(
+                maxdepth = 3, # only allows at most 3 levels of split
+                minsplit = 1000, # requires at least 1,000 observations to consider each split
+                minbucket = 500, # requires at least 500 observations in each terminal node
+                mincriterion = 0.99 # requires a p-value below 0.01 for splitting
+             ))
+
+plot(fit, main = "Conditional Inference Tree for Priority")
+pdf("decision_tree.pdf", width = 30, height = 15)
+plot(fit)
+dev.off()
+```
+
+
