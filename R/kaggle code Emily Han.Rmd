@@ -9,7 +9,10 @@ output: pdf_document
 knitr::opts_chunk$set(echo = TRUE)
 #install.packages("party")
 library(party)
+#install.packages("rpartScore")
+library(rpartScore)
 train <- read.csv("/Users/emilyhan/Documents/Masters/Data4Good/kaggle/data/raw/train.csv")
+
 ```
 
 ## EDA
@@ -163,3 +166,9 @@ dev.off()
 ```
 
 
+```{r}
+# determining optimal tree size
+
+
+
+```
