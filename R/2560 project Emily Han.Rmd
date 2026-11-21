@@ -13,6 +13,7 @@ library(tidyverse)
 #install.packages("rlang")
 wastewater <- read.csv("/Users/emilyhan/Documents/Masters/Data4Good/kaggle/data/raw/wastewater.csv")
 library(lubridate)
+test <- read.csv("/Users/emilyhan/Documents/Masters/Data4Good/kaggle/data/raw/test.csv")
 ```
 
 ```{r}
@@ -21,12 +22,26 @@ train$InitialCaseTypeGroup <- factor(train$InitialCaseTypeGroup)
 levels(train$InitialCaseTypeGroup)
 train$InitialCaseTypeTrans <- factor(train$InitialCaseTypeTrans)
 levels(train$InitialCaseTypeTrans)
-first.half <- train |> filter(OccurrenceYear == 2024,
-                OccurrenceMonth <= 6,
+last.half.train <- train |> filter(OccurrenceYear == 2024,
+                OccurrenceMonth >= 6,
                 InitialCaseTypeGroup == "Drugs/Alcohol",
                 InitialCaseTypeTrans == "Drugs Call")
 
-sum(complete.cases(first.half))
+sum(complete.cases(last.half))
+```
+
+```{r}
+str(test)
+test$InitialCaseTypeGroup <- factor(test$InitialCaseTypeGroup)
+levels(test$InitialCaseTypeGroup)
+test$InitialCaseTypeTrans <- factor(test$InitialCaseTypeTrans)
+levels(test$InitialCaseTypeTrans)
+first.half.test <- test |> filter(OccurrenceYear == 2025,
+                InitialCaseTypeGroup == "Drugs/Alcohol",
+                InitialCaseTypeTrans == "Drugs Call")
+
+sum(complete.cases(first.half.test))
+
 ```
 
 ```{r}
@@ -35,7 +50,54 @@ wastewater <- wastewater |>
   mutate(year = year((ymd(date))),
          month = month(ymd(date)),
          day = day(ymd(date)))
-wastewater.half <- wastewater |> filter(year == 2024 | year == 2025) |>
+wastewater.filter <- wastewater |> filter(year == 2024 | year == 2025) |>
   select(-X, -Y)
-sum(complete.cases(wastewater.half))
+sum(complete.cases(wastewater.filter))
+wastewater.filter <- wastewater.filter |> rename(weekstart = day)
+```
+
+```{r}
+calls <- full_join(first.half.test, last.half.train)
+calls <- calls |> rename(year = OccurrenceYear,
+                month = OccurrenceMonth)
+# creating a new variable for ems calls that sorts the calls into the start of the date
+
+calls <- calls %>%
+  mutate(
+    call_date = as.Date(
+      substr(OccurrenceDatetime, 1, 10),
+      format = "%Y/%m/%d"
+    ),
+    week_start_date = floor_date(
+      call_date,
+      unit = "week",
+      week_start = 1
+    )
+  )
+calls <- calls |>
+  mutate(year = year((ymd(week_start_date))),
+         month = month(ymd(week_start_date)),
+         weekstart = day(ymd(week_start_date))) |>
+  select(-Priority, -call_date, -week_start_date)
+```
+
+
+```{r}
+calls.wastewater <- full_join(calls, wastewater.filter, by = c("year", "month", "weekstart"))
+
+calls.wastewater <- calls.wastewater |> select(OccurrenceDatetime, 
+                                               year, 
+                                               month, 
+                                               weekstart, 
+                                               week_start_date,
+                                               date, everything())
+
+calls.wastewater <- calls.wastewater |>
+  mutate(if_else(pnml <= -1000, NA_real_, pnml))
+sum(complete.cases(calls.wastewater))
+
+write.csv(calls, "calls(2024-2025).csv")
+write.csv(wastewater.filter, "wastewater(2024-2025).csv")
+
+write.csv(calls.wastewater, "final merged dataset.csv")
 ```
