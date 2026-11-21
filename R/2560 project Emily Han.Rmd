@@ -11,6 +11,8 @@ train <- read.csv("/Users/emilyhan/Documents/Masters/Data4Good/kaggle/data/raw/t
 install.packages("tidyverse")
 library(tidyverse)
 #install.packages("rlang")
+wastewater <- read.csv("/Users/emilyhan/Documents/Masters/Data4Good/kaggle/data/raw/wastewater.csv")
+library(lubridate)
 ```
 
 ```{r}
@@ -25,4 +27,15 @@ first.half <- train |> filter(OccurrenceYear == 2024,
                 InitialCaseTypeTrans == "Drugs Call")
 
 sum(complete.cases(first.half))
+```
+
+```{r}
+wastewater$date <- as.Date(wastewater$week_start_date)
+wastewater <- wastewater |>
+  mutate(year = year((ymd(date))),
+         month = month(ymd(date)),
+         day = day(ymd(date)))
+wastewater.half <- wastewater |> filter(year == 2024 | year == 2025) |>
+  select(-X, -Y)
+sum(complete.cases(wastewater.half))
 ```
