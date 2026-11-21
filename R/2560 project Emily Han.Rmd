@@ -7,24 +7,22 @@ output: pdf_document
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE)
+train <- read.csv("/Users/emilyhan/Documents/Masters/Data4Good/kaggle/data/raw/train.csv")
+install.packages("tidyverse")
+library(tidyverse)
+#install.packages("rlang")
 ```
 
-## R Markdown
+```{r}
+str(train)
+train$InitialCaseTypeGroup <- factor(train$InitialCaseTypeGroup)
+levels(train$InitialCaseTypeGroup)
+train$InitialCaseTypeTrans <- factor(train$InitialCaseTypeTrans)
+levels(train$InitialCaseTypeTrans)
+first.half <- train |> filter(OccurrenceYear == 2024,
+                OccurrenceMonth <= 6,
+                InitialCaseTypeGroup == "Drugs/Alcohol",
+                InitialCaseTypeTrans == "Drugs Call")
 
-This is an R Markdown document. Markdown is a simple formatting syntax for authoring HTML, PDF, and MS Word documents. For more details on using R Markdown see <http://rmarkdown.rstudio.com>.
-
-When you click the **Knit** button a document will be generated that includes both content as well as the output of any embedded R code chunks within the document. You can embed an R code chunk like this:
-
-```{r cars}
-summary(cars)
+sum(complete.cases(first.half))
 ```
-
-## Including Plots
-
-You can also embed plots, for example:
-
-```{r pressure, echo=FALSE}
-plot(pressure)
-```
-
-Note that the `echo = FALSE` parameter was added to the code chunk to prevent printing of the R code that generated the plot.
