@@ -12,7 +12,6 @@ library(party)
 #install.packages("rpartScore")
 library(rpartScore)
 train <- read.csv("/Users/emilyhan/Documents/Masters/Data4Good/kaggle/data/raw/train.csv")
-
 ```
 
 ## EDA
