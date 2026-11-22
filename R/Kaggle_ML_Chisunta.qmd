@@ -6,10 +6,12 @@ author : chisunta
 
 ```{r}
 train <- read.csv("~/Desktop/Graduate School/Statistical Programming in R/Final Project/tempe-wastewater-early-warning/data/raw/train.csv")
+test <- read.csv("~/Desktop/Graduate School/Statistical Programming in R/Final Project/tempe-wastewater-early-warning/data/raw/test.csv")
 ```
 
 ```{r}
 head(train, n =5)
+head(test, n = 5)
 ```
 ```{r}
 str(train)
@@ -150,5 +152,99 @@ barplot(prop, col = hcl.colors(nrow(prop), "Blues 3"),
 legend("topright", inset = c(-0.12, 0), legend = rownames(prop),
        fill = hcl.colors(nrow(prop), "Blues 3"), title = "Priority", bty = "n")
 par(mar = c(5, 4, 4, 2), xpd = FALSE)
+```
+
+
+
+
+
+```{r}
+train$Priority <- factor(train$Priority,
+                         levels = c("1", "2", "3", "4", "5", "6", "7", "8", "9"),   
+                         ordered = TRUE)
+
+is.ordered(train$Priority)
+```
+
+```{r}
+vars <- c("Priority", "InitialCaseTypeGroup", "CallReceivedType", "OccurrenceHour",
+          "OccurrenceYear", "OccurrenceMonth", "CharacterArea")
+
+sapply(train[vars], class)
+```
+
+
+
+```{r}
+pri_levels <- levels(train$Priority)
+```
+
+
+```{r}
+# the columns we need
+vars <- c("Priority", "InitialCaseTypeGroup", "CallReceivedType", "OccurrenceHour",
+          "OccurrenceYear", "OccurrenceMonth", "CharacterArea")
+train2 <- train[, vars]
+```
+
+
+```{r}
+# rows with missing values 
+train2 <- na.omit(train2)
+# turns out to be none lmao
+```
+
+
+```{r}
+# text columns into factors, apparently R hates characters
+char_vars <- c("InitialCaseTypeGroup", "CallReceivedType", "CharacterArea")
+for (v in char_vars) {
+  train2[[v]] <- factor(train2[[v]])
+}
+```
+
+
+
+```{r}
+# Priority as a number: 1, 2, 3, ... in order for regression tree
+train2$Priority_num <- as.integer(train2$Priority)
+```
+
+
+```{r}
+# spliting data set
+set.seed(1234)
+idx <- sample(nrow(train2), size = 0.8 * nrow(train2))
+
+pri_train <- train2[idx, ]
+pri_test  <- train2[-idx, ]
+```
+
+
+```{r}
+# 1. How many rows na.omit() removed
+nrow(train); nrow(train2)
+
+# 2. Sizes of the two parts (about 80% and 20%)
+nrow(pri_train); nrow(pri_test)
+```
+```{r}
+# 3. No "character" columns left
+sapply(pri_train, class)
+```
+
+```{r}
+# 4. The numbers match the labels (should be a diagonal pattern)
+table(pri_train$Priority, pri_train$Priority_num)
+```
+
+```{r}
+# 5. Same mix of priorities in both parts
+round(prop.table(table(pri_train$Priority_num)), 3)
+round(prop.table(table(pri_test$Priority_num)), 3)
+```
+
+```{r}
+
 ```
 
