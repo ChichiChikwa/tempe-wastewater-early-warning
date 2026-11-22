@@ -12,6 +12,10 @@ library(party)
 #install.packages("rpartScore")
 library(rpartScore)
 train <- read.csv("/Users/emilyhan/Documents/Masters/Data4Good/kaggle/data/raw/train.csv")
+#install.packages("forcats")
+library(forcats)
+#install.packages("caret")
+library(caret)
 ```
 
 ## EDA
@@ -143,7 +147,7 @@ knitr::kable(table(train$CharacterArea),
 # classification problem
 ```
 
-```{r}
+```{r, initial decision tree}
 # initial model, restricted
 train$InitialCaseTypeGroup <- factor(train$InitialCaseTypeGroup)
 train$CallReceivedType <- factor(train$CallReceivedType)
@@ -166,7 +170,228 @@ dev.off()
 
 
 ```{r}
-# determining optimal tree size
+# determining optimal tree size, finding best tree depth
+train$Priority <- factor(train$Priority, ordered = T)
+train$Priority <- fct_rev(train$Priority)
+
+
+set.seed(123)
+folds <- createFolds(train$Priority, k = 5)
+depths <- 2:8
+
+results <- data.frame(
+  depth = depths,
+  balanced_accuracy = NA_real_,
+  MAE = NA_real_,
+  RMSE = NA_real_
+)
+
+priority_levels <- levels(train$Priority)
+
+for (d in depths) {
+
+  bal_acc <- numeric(5)
+  mae <- numeric(5)
+  rmse <- numeric(5)
+for (i in 1:5) {
+
+    training <- train[-folds[[i]], ]
+    validation <- train[folds[[i]], ]
+
+    fit <- ctree(
+      Priority ~ InitialCaseTypeGroup +
+        CallReceivedType +
+        OccurrenceHour +
+        OccurrenceYear +
+        OccurrenceMonth +
+        CharacterArea,
+      data = training,
+      control = ctree_control(
+        maxdepth = d,
+        mincriterion = 0.99
+      )
+    )
+
+    pred <- predict(
+      fit,
+      newdata = validation,
+      type = "response"
+    )
+
+    # Confusion matrix
+    tab <- table(
+      Predicted = factor(pred, levels = priority_levels),
+      Actual = factor(validation$Priority,
+                      levels = priority_levels)
+    )
+
+    # Recall for each class, how well your decision tree correctly identifies observations belonging to a particular category.
+    recall <- diag(tab) / colSums(tab)
+    # diag(tab) = correctly predicted values
+
+    bal_acc[i] <- mean(recall, na.rm = TRUE)
+
+    # Convert priority levels to numeric codes
+    actual_num <- as.numeric(
+      as.character(validation$Priority)
+    )
+
+    pred_num <- as.numeric(as.character(pred))
+
+    mae[i] <- mean(abs(actual_num - pred_num))
+
+    rmse[i] <- sqrt(
+      mean((actual_num - pred_num)^2)
+    )
+  }
+
+  results$balanced_accuracy[results$depth == d] <-
+    mean(bal_acc)
+
+  results$MAE[results$depth == d] <- mean(mae)
+
+  results$RMSE[results$depth == d] <- mean(rmse)
+}
+results
+
+plot(results$depth, results$balanced_accuracy,
+     type = "b",
+     pch = 19,
+     xlab = "Maximum Tree Depth",
+     ylab = "Cross-Validated Balanced Accuracy",
+     main = "Optimal Tree Depth")
+
+plot(results$depth, results$RMSE,
+     type = "b",
+     pch = 19,
+     xlab = "Maximum Tree Depth",
+     ylab = "Cross-Validated RMSE",
+     main = "Tree Depth vs RMSE")
+
+final_fit <- ctree(
+  Priority ~ InitialCaseTypeGroup +
+    CallReceivedType +
+    OccurrenceHour +
+    OccurrenceYear +
+    OccurrenceMonth +
+    CharacterArea,
+  data = train,
+  control = ctree_control(
+    maxdepth = 8,
+    mincriterion = 0.99
+  )
+)
+```
+
+```{r}
+# tuning other parameters: minimum split, minimum observations allowed in terminal node, statistical threshold required for a split
+
+# Create combinations of hyperparameters
+grid <- expand.grid(
+  minsplit = c(500, 1000),
+  minbucket = c(100, 250),
+  mincriterion = c(0.95, 0.99)
+)
+
+ # Store cross-validation results
+grid$balanced_accuracy <- NA_real_
+
+set.seed(123)
+folds <- createFolds(train$Priority, k = 5)
+
+priority_levels <- levels(train$Priority)
+
+pb <- txtProgressBar(
+  min = 0,
+  max = nrow(grid),
+  style = 3
+)
+
+for (j in 1:nrow(grid)) {
+  setTxtProgressBar(pb, j)
+
+  bal_acc <- numeric(length(folds))
+
+  for (i in seq_along(folds)) {
+
+    training <- train[-folds[[i]], ]
+    validation <- train[folds[[i]], ]
+
+    fit <- ctree(
+      Priority ~ InitialCaseTypeGroup +
+        CallReceivedType +
+        OccurrenceHour +
+        OccurrenceYear +
+        OccurrenceMonth +
+        CharacterArea,
+      data = training,
+      control = ctree_control(
+        maxdepth = 8,
+        minsplit = grid$minsplit[j],
+        minbucket = grid$minbucket[j],
+        mincriterion = grid$mincriterion[j]
+      )
+    )
+
+    pred <- predict(fit, newdata = validation)
+
+    tab <- table(
+      Predicted = factor(pred, levels = priority_levels),
+      Actual = factor(validation$Priority,
+                      levels = priority_levels)
+    )
+
+    recall <- diag(tab) / colSums(tab)
+
+    bal_acc[i] <- mean(recall, na.rm = TRUE)
+    
+  }
+
+  grid$balanced_accuracy[j] <- mean(bal_acc)
+   
+}
+
+# View best combinations
+grid[order(-grid$balanced_accuracy), ]
+close(pb)
+
+# best model
+final_fit <- ctree(
+  Priority ~ InitialCaseTypeGroup +
+    CallReceivedType +
+    OccurrenceHour +
+    OccurrenceYear +
+    OccurrenceMonth +
+    CharacterArea,
+  data = train,
+  control = ctree_control(
+    maxdepth = 8,
+    minbucket = 100,
+    minsplit = 500,
+    mincriterion = 0.99
+  ))
+```
+
+
+```{r}
+# calculating training accuracy
+
+pred <- predict(final_fit, newdata = train)
+pred <- factor(pred, ordered = T)
+prop.table(table(pred))
+# Overall accuracy
+accuracy <- mean(
+  as.character(pred) == as.character(train$Priority)
+)
+
+accuracy # average accuracy = 71%
+
+# Confusion matrix
+
+confusionMatrix(
+  factor(pred, levels = levels(train$Priority)),
+  factor(train$Priority, levels = levels(train$Priority))
+)
 
 
 
