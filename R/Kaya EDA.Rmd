@@ -186,7 +186,43 @@ ggplot(train, aes(x = factor(OccurrenceDatePart))) +
   theme_minimal()
 ```
 
-have a list of things we want to use as predictors: initialcasetype, group, callreceivedtype, occurencehour, occurenceyear, occurencemonth, charactecrarea
+have a list of things we want to use as predictors: initialcasetype, group, callreceivedtype, occurrencehour, occurrenceyear, occurrencemonth, characterarea
 see how we want to fit the model
 
-next check prop of calls based on prioirty level
+next check prop of calls based on priority level
+```{r}
+# Frequency of each priority level
+priority_counts <- as.data.frame(table(train$Priority))
+
+# Rename columns
+colnames(priority_counts) <- c("Priority", "Count")
+
+# Calculate proportions and percentages
+priority_counts$Proportion <- priority_counts$Count / sum(priority_counts$Count)
+priority_counts$Percentage <- round(priority_counts$Proportion * 100, 2)
+
+# Display results
+priority_counts
+```
+
+```{r}
+ggplot(priority_counts, aes(
+  x = factor(Priority),
+  y = Percentage
+)) +
+  geom_bar(stat = "identity", fill = "steelblue") +
+  geom_text(
+    aes(label = paste0(Percentage, "%")),
+    vjust = -0.5,
+    size = 3.5
+  ) +
+  labs(
+    title = "Proportion of Calls by Priority Level",
+    x = "Priority Level",
+    y = "Percentage of Total Calls"
+  ) +
+  theme_minimal()
+```
+Ordinal Classification Tree
+
+Determine Best Model using cross-validation
