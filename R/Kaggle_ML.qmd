@@ -1,6 +1,0 @@
----
-title: "Kaggle_ML"
-format: pdf
-author : chisunta
----
-
