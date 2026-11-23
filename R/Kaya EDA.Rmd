@@ -226,3 +226,96 @@ ggplot(priority_counts, aes(
 Ordinal Classification Tree
 
 Determine Best Model using cross-validation
+
+
+Decision Tree
+
+```{r}
+# Load packages
+library(rpart)
+
+# Separate training and validation data
+train$OccurrenceYear <- as.integer(train$OccurrenceYear)
+
+train_model <- train[train$OccurrenceYear <= 2023, ]
+valid <- train[train$OccurrenceYear == 2024, ]
+
+# Remove ID, target, and raw datetime columns from predictors
+predictors <- setdiff(
+  names(train),
+  c("PrimaryKey", "Priority", "OccurrenceDatetime")
+)
+
+# Convert categorical variables to factors
+categorical_vars <- c(
+  "OccurrenceDatePart",
+  "OccurrenceWeekday",
+  "InitialCaseType",
+  "InitialCaseTypeTrans",
+  "InitialCaseTypeGroup",
+  "Zone",
+  "Grid",
+  "ReportBeat",
+  "ReportDistrict",
+  "CharacterArea",
+  "PostalCode",
+  "CensusTractID",
+  "HowReceived",
+  "CallReceivedType",
+  "CallReceivedGroup"
+)
+
+categorical_vars <- intersect(categorical_vars, predictors)
+
+# Keep factor levels consistent between training and validation
+for (var in categorical_vars) {
+  all_levels <- unique(c(
+    as.character(train_model[[var]]),
+    as.character(valid[[var]])
+  ))
+
+  train_model[[var]] <- factor(
+    train_model[[var]],
+    levels = all_levels
+  )
+
+  valid[[var]] <- factor(
+    valid[[var]],
+    levels = all_levels
+  )
+}
+
+# Set Priority as a classification target
+priority_levels <- c("1", "2", "3", "4", "5", "6", "9")
+
+train_model$Priority <- factor(
+  train_model$Priority,
+  levels = priority_levels
+)
+
+valid$Priority <- factor(
+  valid$Priority,
+  levels = priority_levels
+)
+
+# Check sample sizes
+nrow(train_model)
+nrow(valid)
+```
+
+```{r}
+# Select a smaller set of predictors
+selected_vars <- c(
+  "OccurrenceYear",
+  "OccurrenceMonth",
+  "OccurrenceHour",
+  "OccurrenceWeekday",
+  "OccurrenceDatePart",
+  "InitialCaseTypeGroup",
+  "CallReceivedType",
+  "Zone",
+  "ReportDistrict"
+)
+```
+
+
