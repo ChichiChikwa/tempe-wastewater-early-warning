@@ -222,19 +222,19 @@ pri_test  <- train2[-idx, ]
 
 
 ```{r}
-# 1. How many rows na.omit() removed
+# 1. na.omit() removed
 nrow(train); nrow(train2)
 
-# 2. Sizes of the two parts (about 80% and 20%)
+# 2. Sizes of the test and train
 nrow(pri_train); nrow(pri_test)
 ```
 ```{r}
-# 3. No "character" columns left
+# 3. Verify that No "character" columns left
 sapply(pri_train, class)
 ```
 
 ```{r}
-# 4. The numbers match the labels (should be a diagonal pattern)
+# 4. The numbers match the labels;  # of cases in each priority level
 table(pri_train$Priority, pri_train$Priority_num)
 ```
 
@@ -243,8 +243,52 @@ table(pri_train$Priority, pri_train$Priority_num)
 round(prop.table(table(pri_train$Priority_num)), 3)
 round(prop.table(table(pri_test$Priority_num)), 3)
 ```
+Share of calls at each priority level. The model has to beat the values in the second column.
 
 ```{r}
+for (d in c("pri_train", "pri_test")) {
+  df <- get(d)
+  df$Priority_num[df$Priority_num == 9] <- 7
+  df$Priority <- droplevels(df$Priority)   # removes 7 and 8
+  assign(d, df)
+}
 
+table(pri_train$Priority, pri_train$Priority_num)
+```
+
+
+```{r}
+library(rpart)
+library(rpart.plot)
+
+pri_formula <- Priority_num ~ InitialCaseTypeGroup + CallReceivedType +
+  OccurrenceHour + OccurrenceYear + OccurrenceMonth + CharacterArea
+
+reg_tree <- rpart(pri_formula, data = pri_train, method = "anova")  #regression tree
+
+reg_tree                        
+rpart.plot(reg_tree, roundint = FALSE)
+```
+
+
+```{r}
+pred_num   <- predict(reg_tree, newdata = pri_test)   # averages, e.g. 2.3
+pred_class <- round(pred_num)                          # nearest level
+truth      <- pri_test$Priority_num
+
+# 1. RMSE
+sqrt(mean((truth - pred_num)^2))
+
+# 2. Mean absolute error after rounding (how many steps off, on average)
+mean(abs(truth - pred_class))
+
+# 3. Accuracy after rounding
+mean(pred_class == truth)
+
+# 4. Baseline: always guess priority 2
+mean(truth == 2)
+
+# 5. Confusion matrix
+table(Predicted = pred_class, Actual = truth)
 ```
 
