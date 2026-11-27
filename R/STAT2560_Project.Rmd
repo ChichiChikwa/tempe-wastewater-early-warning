@@ -3,3 +3,14 @@ title: "STAT2560_Project"
 output: html_document
 ---
 
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+```
+
+Bivariate Associations
+```{r}
+read.csv("/Users/emilyhan/Documents/Masters/Data4Good/kaggle/data/processed")
+
+```
+

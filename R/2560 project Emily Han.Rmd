@@ -8,7 +8,7 @@ output: pdf_document
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE)
 train <- read.csv("/Users/emilyhan/Documents/Masters/Data4Good/kaggle/data/raw/train.csv")
-install.packages("tidyverse")
+#install.packages("tidyverse")
 library(tidyverse)
 #install.packages("rlang")
 wastewater <- read.csv("/Users/emilyhan/Documents/Masters/Data4Good/kaggle/data/raw/wastewater.csv")
@@ -27,7 +27,7 @@ last.half.train <- train |> filter(OccurrenceYear == 2024,
                 InitialCaseTypeGroup == "Drugs/Alcohol",
                 InitialCaseTypeTrans == "Drugs Call")
 
-sum(complete.cases(last.half))
+sum(complete.cases(last.half.train))
 ```
 
 ```{r}
@@ -93,11 +93,11 @@ calls.wastewater <- calls.wastewater |> select(OccurrenceDatetime,
                                                date, everything())
 
 calls.wastewater <- calls.wastewater |>
-  mutate(if_else(pnml <= -1000, NA_real_, pnml))
+  mutate(pnml = if_else(pnml <= -1000, NA_real_, pnml))
 sum(complete.cases(calls.wastewater))
 
 write.csv(calls, "calls(2024-2025).csv")
 write.csv(wastewater.filter, "wastewater(2024-2025).csv")
 
-write.csv(calls.wastewater, "final merged dataset.csv")
+write.csv(calls.wastewater, "/Users/emilyhan/Documents/Masters/Data4Good/kaggle/data/processed/final merged dataset.csv")
 ```

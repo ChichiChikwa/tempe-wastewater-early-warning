@@ -1,4 +1,4 @@
-"","objectid","globalid","sample_location","target","pnml","week_start_date","date","year","month","day"
+"","objectid","globalid","sample_location","target","pnml","week_start_date","date","year","month","weekstart"
 "1",2552,"01100d25-50cd-4fac-acd1-c9e1af6405f2","Collection Area 1","6-Acetylmorphine",-9999,"2024/06/03 19:00:00+00",2024-06-03,2024,6,3
 "2",2553,"fa9a7fdf-1667-43fa-8e8c-9677f02e453a","Collection Area 2","6-Acetylmorphine",-9999,"2024/06/03 19:00:00+00",2024-06-03,2024,6,3
 "3",2554,"36a8fdcb-3984-4c32-91da-b1102067b655","Collection Area 3","6-Acetylmorphine",-9999,"2024/06/03 19:00:00+00",2024-06-03,2024,6,3
