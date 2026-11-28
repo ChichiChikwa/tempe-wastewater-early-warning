@@ -5,12 +5,259 @@ output: html_document
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE)
+#install.packages("hexbin")
+library(hexbin)
+library(lubridate)
+#install.packages("patchwork")
+library(patchwork)
+library(tidyverse)
+library(forcats)
+#install.packages("sf")
+library(sf)
+#install.packages("here")
+library(here)
+here()
+final <- read.csv(here("data", "processed", "final merged dataset.csv"))
+```
 
+Calculating Weekly Call Amounts
+```{r}
+final$opioid_date <- ymd(final$opioid_date)
+final$logpnml <- log1p(final$pnml)
+final$target <- factor(final$target)
+final <- final |> 
+  mutate(target = fct_recode(target,
+                             "6-Acetylmorphine" = "6-acetylmorphine"))
+
+# creating a total number of EMS calls per week variable
+final <- final |> 
+  group_by(opioid_date, matched_area) |>
+  mutate(no.ems.calls = n_distinct(PrimaryKey)) |> # calls that have a distinct primary key
+  ungroup()
 ```
 
 Bivariate Associations
 ```{r}
-read.csv("/Users/emilyhan/Documents/Masters/Data4Good/kaggle/data/processed")
+p1 <- final |>
+  filter(!is.na(matched_area),
+         !is.na(target),
+         !is.na(objectid)) |>
+  distinct(objectid, .keep_all = TRUE) |> ggplot(mapping = aes(x = logpnml, y = factor(no.ems.calls))) +
+  geom_boxplot() +
+  facet_wrap(~target, scales = "free_x", ncol = 3) +
+  labs(x = "Weekly wastewater concentration (log)",
+       y = "Number of EMS calls",
+       title = "Weekly wastewater concentration vs EMS calls ") +
+  theme_minimal()
+
+#ggplot(data = final, mapping = aes(x = log1p(pnml), no.ems.calls)) +
+  #geom_point(alpha = 0.2) +
+  #geom_smooth(method = "loess", se = T) +
+  #labs(x = "Log-transformed wastewater concentration",
+       #y = "Number of EMS calls") +
+  #theme_minimal()
+
+
+
+p2 <- final |>
+  filter(!is.na(matched_area),
+         !is.na(target),
+         !is.na(objectid)) |>
+  select(opioid_date, logpnml, no.ems.calls, target) |>
+  pivot_longer(
+    cols = c(logpnml, no.ems.calls),
+    names_to = "variable",
+    values_to = "value"
+  ) |>
+  mutate(
+    panel = if_else(
+      variable == "no.ems.calls",
+      "Number of EMS Calls",
+      paste("Weekly Concentration (log):", target)
+    )
+  ) |>
+  select(opioid_date, panel, value) |>
+  distinct() |>
+  ggplot(aes(x = opioid_date, y = value, group = 1)) +
+  geom_line() +
+  geom_point(size = 1) +
+  facet_wrap(~panel, scales = "free_y", ncol = 1) +
+  scale_x_date(
+    date_breaks = "2 months",
+    date_labels = "%b %Y"
+  ) +
+  labs(x = "Week Start Date", y = NULL) +
+  theme_minimal()
+
+plot_data <- final |>
+  distinct(opioid_date, target, logpnml, no.ems.calls, matched_area) |>
+  filter(!is.na(target),
+         !is.na(matched_area),
+         is.finite(logpnml),
+         is.finite(no.ems.calls))
+
+cor_results <- plot_data |>
+  group_by(target) |>
+  filter(
+    n() >= 3,
+    n_distinct(logpnml) > 1,
+    n_distinct(no.ems.calls) > 1
+  ) |>
+  summarise(
+    complete.pairs = n(),
+    correlation = cor.test(
+      logpnml, no.ems.calls,
+      method = "spearman", exact = FALSE
+    )$estimate,
+    p.value = cor.test(
+      logpnml, no.ems.calls,
+      method = "spearman", exact = FALSE
+    )$p.value,
+    .groups = "drop"
+  ) |>
+  mutate(
+    label = paste0(
+      "rho = ", round(correlation, 2),
+      "\np-value = ", signif(p.value, 3),
+      "\nn = ", complete.pairs
+    )
+  )
+
+
+p3 <- ggplot(plot_data, aes(x = logpnml, y = no.ems.calls)) +
+  geom_point(alpha = 0.5) +
+  facet_wrap(~target, scales = "free_x") +
+  geom_text(
+    data = cor_results,
+    aes(x = Inf, y = Inf, label = label),
+    inherit.aes = FALSE,
+    hjust = 1.1,
+    vjust = 1.2,
+    size = 3
+  ) +
+  labs(
+    x = "Weekly Wastewater Concentration (log)",
+    y = "Weekly EMS Calls",
+    title = "EMS Calls by Wastewater Concentration"
+  ) +
+  theme_minimal()
+
+p4 <- plot_data |>
+  group_by(target) |>
+  arrange(opioid_date, .by_group = TRUE) |>
+  mutate(
+    lag0 = logpnml,
+    lag1 = lag(logpnml, 1),
+    lag2 = lag(logpnml, 2),
+    lag3 = lag(logpnml, 3),
+    lag4 = lag(logpnml, 4)
+  ) |>
+  pivot_longer(
+    cols = lag0:lag4,
+    names_to = "lag",
+    values_to = "concentration"
+  ) |>
+  group_by(target, lag) |>
+  filter(
+    n() >= 3,
+    n_distinct(concentration) > 1,
+    n_distinct(no.ems.calls) > 1
+  ) |>
+  summarise(
+    complete.pairs = n(),
+    correlation = cor.test(
+      concentration, no.ems.calls,
+      method = "spearman", exact = FALSE
+    )$estimate,
+    p.value = cor.test(
+      concentration, no.ems.calls,
+      method = "spearman", exact = FALSE
+    )$p.value,
+    .groups = "drop"
+  ) |>
+  ggplot(aes(x = lag, y = target, fill = correlation)) +
+  geom_tile() +
+  geom_text(aes(label = round(correlation, 2))) +
+  scale_fill_gradient2(
+    low = "red",
+    mid = "white",
+    high = "steelblue",
+    midpoint = 0,
+    limits = c(-1, 1)
+  ) +
+  labs(
+    x = "Wastewater Lag",
+    y = "Drug",
+    fill = "Correlation",
+    title = "Lagged Associations Between Wastewater and EMS Calls"
+  ) +
+  theme_minimal()
+
+
+p5 <- ggplot(data = subset(final, !is.na(matched_area)), aes(x = opioid_date, y = no.ems.calls,
+             color = matched_area,
+             group = matched_area)) +
+  geom_line() +
+  labs(
+    x = "Date",
+    y = "Weekly EMS Calls",
+    color = "Collection Area"
+  ) +
+  ylim(0, 20) +
+  scale_color_brewer(palette = "Set1") +
+  theme_minimal() 
+
+p6 <- final |>
+  filter(!is.na(matched_area),
+         !is.na(target),
+         !is.na(objectid)) |>
+  distinct(objectid, .keep_all = TRUE) |>
+  ggplot(aes(
+    x = opioid_date,
+    y = logpnml,
+    color = matched_area,
+    group = matched_area
+  )) +
+  geom_line(linewidth = 0.6, alpha = 0.8) +
+  facet_wrap(~target, scales = "free_y", ncol = 2) +
+  scale_color_brewer(palette = "Set1") +
+  scale_x_date(
+    date_breaks = "4 months",
+    date_labels = "%b %Y"
+  ) +
+  labs(
+    x = "Date",
+    y = "Average Log Wastewater Concentration",
+    color = "Collection Area"
+  ) +
+  theme_minimal() +
+  theme(
+    legend.position = "bottom",
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+
+ggplot(data = subset(final, !is.na(target)), 
+             mapping = aes(x = logpnml, y = factor(no.ems.calls))) +
+  geom_boxplot() +
+  facet_wrap(~target, scales = "free_x", ncol = 3) +
+  labs(x = "Weekly wastewater concentration (log)",
+       y = "Number of EMS calls",
+       title = "Weekly wastewater concentration vs EMS calls ") +
+  theme_minimal()
+
+
+ggsave(
+  "Bivariate Plots.pdf",
+  plot = c(p1, p2, p3, p4, p5, p6),
+  path = "/Users/emilyhan/Documents/Masters/Data4Good/kaggle/outputs/figures",
+  width = 14,
+  height = 12,
+  units = "in",
+  bg = "white"
+)
 
 ```
+
+
 
