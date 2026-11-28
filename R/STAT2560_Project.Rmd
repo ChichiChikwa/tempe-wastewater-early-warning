@@ -36,6 +36,148 @@ final <- final |>
   ungroup()
 ```
 
+Continuous Variables
+```{r}
+continuous_data <- final[, c(
+  "Latitude",
+  "Longitude",
+  "pnml"
+)]
+
+summary(continuous_data)
+
+sapply(continuous_data, sd, na.rm = TRUE)
+
+continuous_stats <- data.frame(
+  Variable = names(continuous_data),
+  Mean = sapply(continuous_data, mean, na.rm = TRUE),
+  Median = sapply(continuous_data, median, na.rm = TRUE),
+  SD = sapply(continuous_data, sd, na.rm = TRUE),
+  Min = sapply(continuous_data, min, na.rm = TRUE),
+  Q1 = sapply(continuous_data, quantile, 0.25, na.rm = TRUE),
+  Q3 = sapply(continuous_data, quantile, 0.75, na.rm = TRUE),
+  Max = sapply(continuous_data, max, na.rm = TRUE)
+)
+
+continuous_stats
+
+# missing
+colSums(is.na(continuous_data))
+colMeans(is.na(continuous_data)) * 100
+
+# histogram
+par(mfrow = c(3, 1))
+
+for (variable in names(continuous_data)) {
+  hist(
+    continuous_data[[variable]],
+    main = paste("Distribution of", variable),
+    xlab = variable,
+    col = "steelblue",
+    border = "white",
+    breaks = 40
+  )
+}
+
+par(mfrow = c(1, 1))
+
+# boxplot
+par(mfrow = c(3, 1))
+
+for (variable in names(continuous_data)) {
+  boxplot(
+    continuous_data[[variable]],
+    main = paste("Boxplot of", variable),
+    ylab = variable,
+    col = "steelblue"
+  )
+}
+
+par(mfrow = c(1, 1))
+
+# PNML looks pretty right skewed. Also, approx. 40.75% of PNML measurements are missing.
+```
+
+Temporal
+```{r}
+# unique primary keys
+calls <- final[!duplicated(final$PrimaryKey), ]
+
+range(calls$date, na.rm = TRUE)
+
+length(unique(calls$PrimaryKey))
+
+summary(final[, c(
+  "year",
+  "month",
+  "weekstart",
+  "OccurrenceHour",
+  "OccurrenceWeek",
+  "OccurrenceDatePart",
+  "OccurrenceWeekday"
+)])
+
+# missing
+colSums(is.na(final[, c(
+  "year",
+  "month",
+  "weekstart",
+  "OccurrenceHour",
+  "OccurrenceWeek",
+  "OccurrenceDatePart",
+  "OccurrenceWeekday",
+  "OccurrenceDatetime"
+)]))
+
+# calls by month
+month_counts <- table(factor(
+  calls$month,
+  levels = 1:12,
+  labels = month.abb
+))
+
+barplot(
+  month_counts,
+  main = "Number of Calls by Month",
+  xlab = "Month",
+  ylab = "Number of Calls",
+  col = "steelblue"
+)
+
+# calls by hour
+hour_counts <- table(factor(
+  calls$OccurrenceHour,
+  levels = 0:23
+))
+
+barplot(
+  hour_counts,
+  main = "Number of Calls by Hour",
+  xlab = "Hour of Day",
+  ylab = "Number of Calls",
+  col = "steelblue"
+)
+
+length(unique(final$OccurrenceDatetime))
+
+range(final$OccurrenceDatetime, na.rm = TRUE)
+
+# group pnml by date
+weekly_pnml <- split(
+  final$pnml,
+  final$opioid_date
+)
+
+# missing
+pnml_values_per_week <- sapply(weekly_pnml, function(x) {
+  length(unique(x[!is.na(x)]))
+})
+
+table(pnml_values_per_week)
+
+# Monthly call counts are highest between June and September, September shows greatest volume. Hourly call frequency is highest between approx 10 AM and 5 PM. Daily and weekly call frequencies fluctuate over time, with overall decline toward late 2024 and early 2025. Since dataset contains only approx 1.5 years, difficult to establish consistent yearly seasonality. Therefore, ARIMA models should be compared to assess whether PNML measurements provide additional predictive information beyond historical EMS call patterns.
+```
+
 Bivariate Associations
 ```{r}
 p1 <- final |>
