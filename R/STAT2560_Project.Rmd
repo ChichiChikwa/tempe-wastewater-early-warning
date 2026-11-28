@@ -98,12 +98,12 @@ par(mfrow = c(1, 1))
 # PNML looks pretty right skewed. Also, approx. 40.75% of PNML measurements are missing.
 ```
 
-Temporal
+Temporal Variables
 ```{r}
 # unique primary keys
 calls <- final[!duplicated(final$PrimaryKey), ]
 
-range(calls$date, na.rm = TRUE)
+range(calls$opioid_date, na.rm = TRUE)
 
 length(unique(calls$PrimaryKey))
 
@@ -126,7 +126,7 @@ colSums(is.na(final[, c(
   "OccurrenceWeek",
   "OccurrenceDatePart",
   "OccurrenceWeekday",
-  "OccurrenceDatetime"
+  "opioid_date"
 )]))
 
 # calls by month
@@ -158,9 +158,9 @@ barplot(
   col = "steelblue"
 )
 
-length(unique(final$OccurrenceDatetime))
+length(unique(final$opioid_date))
 
-range(final$OccurrenceDatetime, na.rm = TRUE)
+range(final$opioid_date, na.rm = TRUE)
 
 # group pnml by date
 weekly_pnml <- split(
@@ -175,7 +175,7 @@ pnml_values_per_week <- sapply(weekly_pnml, function(x) {
 
 table(pnml_values_per_week)
 
-# Monthly call counts are highest between June and September, September shows greatest volume. Hourly call frequency is highest between approx 10 AM and 5 PM. Daily and weekly call frequencies fluctuate over time, with overall decline toward late 2024 and early 2025. Since dataset contains only approx 1.5 years, difficult to establish consistent yearly seasonality. Therefore, ARIMA models should be compared to assess whether PNML measurements provide additional predictive information beyond historical EMS call patterns.
+# Monthly call counts are highest between June and September, September shows greatest volume. Hourly call frequency is highest between approx 10 AM and 5 PM. Daily and weekly call frequencies fluctuate over time, with overall decline toward late 2024 and early 2025. Since dataset contains only approx 1.6 years, difficult to establish consistent yearly seasonality. Therefore, ARIMA models should be compared to assess whether PNML measurements provide additional predictive information beyond historical EMS call patterns.
 ```
 
 Bivariate Associations
