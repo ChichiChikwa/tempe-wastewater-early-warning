@@ -58,8 +58,6 @@ targets <- c(
   "noroxycodone", "oxycodone"
 )
 
-all_weeks <- sort(unique(as.Date(final$opioid_date)))
-
 ```
 
 # Task 2:
@@ -137,9 +135,16 @@ unassigned_area_calls <- final_ems[
 ]
 
 # og occurrence dates
+ems_dates <- unique(final[
+  !is.na(final$PrimaryKey),
+  c("PrimaryKey", "OccurrenceDatetime")
+])
+
+ems_dates$call_date <- as.Date(ems_dates$OccurrenceDatetime)
+
 unassigned_area_calls <- merge(
   unassigned_area_calls,
-  original_ems[, c("PrimaryKey", "call_date")],
+  ems_dates[, c("PrimaryKey", "call_date")],
   by = "PrimaryKey"
 )
 
@@ -186,6 +191,11 @@ weekly_ems_updated$opioid_date <-
   as.Date(weekly_ems_updated$opioid_date)
 
 sum(weekly_ems_updated$total_EMS_calls)
+
+all_weeks <- sort(unique(c(
+  as.Date(final$opioid_date),
+  unassigned_area_calls$opioid_date
+)))
 ```
 
 ```{r}
@@ -304,11 +314,11 @@ for (area in areas) {
 
 stationarity_results
 ```
-Stationarity was assessed using the Augmented Dickey-Fuller (ADF) and KPSS tests at 0.05. Results varied across geographic areas. Areas 4, 5, and 7 showed evidence consistent with stationarity, while Area 1 showed evidence of nonstationarity. Area 2 produced conflicting test results, and Areas 3 and 6 had inconclusive results. These findings suggest that stationarity should be evaluated separately for each area rather than assumed across all areas.
+EMS: The stationarity results for weekly EMS calls differ by area. Areas 4, 5 and 7 look stationary (ADF rejects a unit root, KPSS doesn't reject stationarity), while Area 1 is clearly nonstationary (ADF p = 0.36, KPSS p = 0.015). Area 2 gives conflicting results (both tests reject), which likely points to a deterministic trend, since adf.test allows a trend term but the level-KPSS used here does not, so detrending is probably more appropriate than differencing. Area 3 is borderline and Area 6 is inconclusive. The stationary calls for Areas 4 and 5 should be taken lightly, because those series are mostly zeros and ADF rejects easily on near-constant data. Overall, stationarity can't be assumed across areas and should be handled per area.
 
 ## Task 4 (ems)
 ```{r}
-par(mfrow = c(4, 2), mar = c(4, 4, 3, 1))
+par(mfrow = c(3, 2), mar = c(4, 4, 3, 1))
 
 for (area in areas) {
 
@@ -325,7 +335,7 @@ for (area in areas) {
 
 par(mfrow = c(1, 1))
 ```
-ACF and PACF plots were examined for weekly EMS calls across Areas 1–7 using 20 lags. Overall, the plots did not reveal a consistent strong autocorrelation pattern across geographic areas. Areas 4 and 5 had particularly sparse call counts, limiting the usefulness of their autocorrelation patterns. These results suggest that temporal dependence in EMS calls may vary by area.
+EMS calls: Weekly EMS calls show meaningful autocorrelation only in Areas 1 and 2. Both have ACFs above the confidence band for several lags and PACF spikes at lags 1–2 (Area 2 also at lag 3), consistent with low-order AR structure and with the nonstationarity and downward trend found in the ADF/KPSS tests. The other areas look like white noise, with no ACF or PACF values outside the bands (Area 6 shows only a marginal lag-1 spike). In Areas 4 and 5 this reflects sparse, mostly-zero counts rather than a real absence of dependence, so ARIMA-type models are a poor fit there. AR terms are therefore needed only for Areas 1 and 2, and sparse areas may be better handled with count models or excluded from the lag analysis.
 
 ## Task 3 (wastewater)
 ```{r}
@@ -540,18 +550,25 @@ for (area in areas) {
 
 stationarity_biomarkers
 ```
-The ADF and KPSS tests assess stationarity separately for each area and biomarker. These results use the longest uninterrupted weekly segment and the log1p scale. Series with fewer than 20 consecutive observations or no variation are not tested. Because the usable segment may be shorter than te full study period, the number of observations should be considered when interpreting the results.
+Wastewater: Of the 29 biomarker series tested on the log1p scale (using each series' longest unbroken run), 6 look stationary, 9 look nonstationary, and 14 are inconclusive (neither test rejects), so no single treatment fits all series. The nonstationary ones, where KPSS rejects, include Area 6 oxycodone, Area 7 fentanyl and norfentanyl, Area 5 codeine, Area 4 norfentanyl and noroxycodone, and Area 2 fentanyl and oxycodone. These need differencing or detrending before cross-correlation, and they match the slowly decaying ACFs seen earlier. Codeine is the most often stationary, while the fentanyl family is the most often nonstationary. Several caveats apply: the runs range from 20 to 82 weeks, so the shorter ones have low power (which is why so many are "inconclusive"), Area 3 and Area 1 fentanyl could not be tested, and with about 30 tests some borderline calls (p near 0.05) will be chance. 
 
 ## Task 4 (wastewater)
 ```{r}
 for (drug in targets) {
 
-  par(mfrow = c(4, 2), mar = c(4, 4, 3, 1))
+  par(mfrow = c(3, 2), mar = c(4, 4, 3, 1))
 
   for (area in areas) {
 
-    x <- weekly_panel[[paste0("pnml_", drug)]][
-      weekly_panel$matched_area == area]
+    area_data <- weekly_biomarkers[
+      weekly_biomarkers$matched_area == area &
+      weekly_biomarkers$target == drug,]
+
+    area_data <- area_data[order(area_data$opioid_date), ]
+
+    x <- rep(NA_real_, length(all_weeks))
+    positions <- match(area_data$opioid_date, all_weeks)
+    x[positions] <- area_data$pnml
 
     x <- log1p(x)
     x <- longest_run(x)
@@ -569,8 +586,7 @@ for (drug in targets) {
       acf(
         x,
         lag.max = min(20, length(x) - 1),
-        main = paste("ACF", area, drug)
-      )
+        main = paste("ACF", area, drug))
 
       pacf(
         x,
@@ -579,7 +595,166 @@ for (drug in targets) {
 
 par(mfrow = c(1, 1))
 ```
-The ACF and PACF plots suggest that autocorrelation patterns vary across geographic areas and biomarkers. Areas with longer uninterrupted measurement histories provide more interpretable autocorrelation patterns. These differences suggest that temporal dependence should be considered when evaluating wastewater–EMS associations. Prewhitening or accounting for autoregressive structure may help reduce spurious cross-correlations. Because adjacent weekly observations may be correlated, associations across neighboring lags should be interpreted collectively rather than treating each lag as an independent finding.
+Wastewater: Autocorrelation in the wastewater biomarkers varies more by area and drug than by any single pattern. A subset of series is persistent, with a slowly decaying ACF and a single large PACF spike at lag 1, and these agree with the KPSS nonstationarity results: fentanyl in Areas 6 and 7, oxycodone in Area 6, norfentanyl in Areas 4 and 7, and codeine in Area 5. These need differencing or detrending, or ARIMA prewhitening with d chosen per series, before any cross-correlation with EMS. Other series show only a simple AR(1) pattern (for example, norfentanyl in Area 6 and oxycodone in Areas 2 and 7), and the rest look like white noise. Area 3 had too little consecutive data to assess, and Area 1 had short runs of about 20–24 weeks, so its bands are wide and "no autocorrelation" there is weak evidence. Parent drugs and their metabolites do not always behave alike, so each series should be modeled separately rather than assumed equivalent.
+
+# Task 5
+```{r}
+# Create all area-week-biomarker combinations
+task5_calendar <- expand.grid(
+  matched_area = areas,
+  opioid_date = all_weeks,
+  target = targets
+)
+
+# Add EMS counts
+task5_data <- merge(
+  task5_calendar,
+  weekly_data[, c("matched_area", "opioid_date", "total_EMS_calls")],
+  by = c("matched_area", "opioid_date"),
+  all.x = TRUE
+)
+
+# Add wastewater measurements
+task5_data <- merge(
+  task5_data,
+  weekly_biomarkers,
+  by = c("matched_area", "opioid_date", "target"),
+  all.x = TRUE
+)
+
+task5_data <- task5_data[
+  order(task5_data$matched_area,
+        task5_data$target,
+        task5_data$opioid_date),
+]
+```
+
+```{r}
+task5_results <- data.frame()
+task5_lags <- data.frame()
+
+for (area in areas) {
+  for (drug in targets) {
+
+    area_data <- task5_data[
+      task5_data$matched_area == area &
+      task5_data$target == drug, ]
+
+    area_data <- area_data[order(area_data$opioid_date), ]
+
+    # Find longest consecutive run of observed wastewater measurements
+    observed <- !is.na(area_data$pnml)
+    runs <- rle(observed)
+    ends <- cumsum(runs$lengths)
+    starts <- ends - runs$lengths + 1
+    valid <- which(runs$values)
+
+    if (length(valid) == 0) next
+
+    best <- valid[which.max(runs$lengths[valid])]
+    start <- starts[best]
+    end <- ends[best]
+
+    x <- log1p(area_data$pnml[start:end])
+    y <- area_data$total_EMS_calls[start:end]
+
+    if (length(x) < 20 || sd(x) == 0) next
+
+    # Fit AR model to wastewater
+    fit <- ar(x, aic = TRUE)
+
+    # Apply the same filter to both series
+    if (fit$order > 0) {
+      drug_filtered <- stats::filter(x, filter = -fit$ar, sides = 1)
+      ems_filtered <- stats::filter(y, filter = -fit$ar, sides = 1)
+    } else {
+      drug_filtered <- x
+      ems_filtered <- y
+    }
+
+    keep <- complete.cases(drug_filtered, ems_filtered)
+    drug_filtered <- as.numeric(drug_filtered[keep])
+    ems_filtered <- as.numeric(ems_filtered[keep])
+
+    if (length(drug_filtered) < 10) next
+
+    # Cross-correlation
+    result <- ccf(
+      ems_filtered, drug_filtered,
+      lag.max = 4,
+      plot = FALSE
+    )
+
+    lags <- as.numeric(result$lag)
+    correlations <- as.numeric(result$acf)
+    selected <- which(lags >= 0 & lags <= 4)
+
+    # Save correlations at every lag
+    task5_lags <- rbind(
+      task5_lags,
+      data.frame(
+        Area = area,
+        Drug = drug,
+        Lag = lags[selected],
+        Correlation = correlations[selected]
+      )
+    )
+
+    # Save strongest lag
+    strongest <- selected[which.max(abs(correlations[selected]))]
+
+    task5_results <- rbind(
+      task5_results,
+      data.frame(
+        Area = area,
+        Drug = drug,
+        Observations = length(x),
+        AR_order = fit$order,
+        Best_lag = lags[strongest],
+        Correlation = correlations[strongest]
+      )
+    )
+  }
+}
+
+task5_results
+dim(task5_lags)
+```
+The prewhitening analysis produced results for 27 of the 35 area-drug combinations; the remaining combinations had insufficient consecutive observations. Most strongest correlations were relatively weak. The largest were observed for Area 1 noroxycodone (0.42 at lag 1) and Area 6 fentanyl (-0.41 at lag 3). These are preliminary candidate lag relationships, not necessarily statistically significant.
+
+```{r}
+combos <- unique(task5_lags[, c("Area", "Drug")])
+
+heatmap_matrix <- matrix(
+  NA_real_,
+  nrow = nrow(combos),
+  ncol = 5
+)
+
+rownames(heatmap_matrix) <- paste(combos$Area, combos$Drug)
+colnames(heatmap_matrix) <- 0:4
+
+for (i in 1:nrow(task5_lags)) {
+  r <- which(combos$Area == task5_lags$Area[i] &
+             combos$Drug == task5_lags$Drug[i])
+
+  heatmap_matrix[r, as.character(task5_lags$Lag[i])] <-
+    task5_lags$Correlation[i]
+}
+
+heatmap(
+  heatmap_matrix,
+  Rowv = NA,
+  Colv = NA,
+  scale = "none",
+  main = "Prewhitened Lagged Correlations"
+)
+```
+The heatmap shows the strength of the relationship between wastewater drug levels and EMS calls across different areas and time lags (0–4 weeks). Darker colors indicate stronger relationships, while lighter colors indicate weaker ones. Area 1 noroxycodone showed a particularly strong relationship at a one-week lag, while several drugs in Area 7 also showed relatively strong associations. Overall, the results suggest that some wastewater measurements may be useful for identifying changes in EMS activity, although these correlations do not establish causation.
+
+
+
+
 
 
 
