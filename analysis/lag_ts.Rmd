@@ -1,0 +1,586 @@
+---
+title: "Lag Selection"
+author: "Kaya Dua"
+date: "2026-12-03"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+library(here)
+
+final <- read.csv(here("data", "processed", "final merged dataset.csv"))
+
+final$matched_area <- trimws(final$matched_area)
+final$target <- tolower(trimws(final$target))
+```
+
+```{r}
+dim(final)
+str(final)
+summary(final)
+```
+
+```{r}
+# areas and biomarkers
+table(final$matched_area, useNA = "ifany")
+table(final$target, useNA = "ifany")
+
+# unique EMS calls
+length(unique(final$PrimaryKey[!is.na(final$PrimaryKey)]))
+
+ems_check <- unique(final[
+  !is.na(final$PrimaryKey),
+  c("PrimaryKey", "matched_area", "week_start_date")])
+
+sum(duplicated(ems_check$PrimaryKey))
+
+# number of weeks
+length(unique(final$week_start_date))
+```
+
+```{r}
+# after getting unique primary keys, areas 1-7 have both wastewater measurements and matched EMS calls.
+# Area 9 has wastewater measurements but no matched EMS calls.
+# Guadalupe has EMS calls but no matched wastewater collection area.
+areas <- paste("Area", 1:7)
+
+# all 8 biomarkers
+all_targets <- c(
+  "6-acetylmorphine", "codeine", "fentanyl", "heroin",
+  "norfentanyl", "noroxycodone", "oxycodone", "xylazine"
+)
+
+# 5 biomarkers selected (enough data) for ts
+targets <- c(
+  "codeine", "fentanyl", "norfentanyl",
+  "noroxycodone", "oxycodone"
+)
+
+all_weeks <- sort(unique(as.Date(final$opioid_date)))
+
+```
+
+# Task 2:
+The primary outcome is the weekly number of unique drug-related EMS calls within each matched geographic area. Area-level outcome was selected because wastewater measurements are also matched geographically. Unique PrimaryKey values are counted to avoid counting repeated records of the same EMS call.
+
+weekly ems count
+
+Some `PrimaryKey` values appear multiple times in the merged dataset because each EMS call can be matched to multiple wastewater records. Unique fixes that.
+
+```{r}
+ems <- unique(final[
+  !is.na(final$PrimaryKey) &
+  !is.na(final$matched_area) &
+  !is.na(final$opioid_date),
+  c("PrimaryKey", "matched_area", "opioid_date")
+])
+
+ems$opioid_date <- as.Date(ems$opioid_date)
+
+# calls with wastewater-matched week
+weekly_ems <- aggregate(
+  PrimaryKey ~ matched_area + opioid_date,
+  data = ems,
+  FUN = length
+)
+
+names(weekly_ems)[3] <- "EMS_calls"
+
+weekly_ems$opioid_date <- as.Date(weekly_ems$opioid_date)
+
+head(weekly_ems)
+summary(weekly_ems$EMS_calls)
+
+# Monday of each week (needed for missing dates)
+monday <- function(d) {
+  d - (as.POSIXlt(d)$wday + 6) %% 7
+}
+```
+
+```{r}
+range(weekly_ems$opioid_date)
+
+# number of observed weeks in each area
+tapply(
+  weekly_ems$opioid_date,
+  weekly_ems$matched_area,
+  function(x) length(unique(x))
+)
+
+# total number of unique weeks
+length(unique(weekly_ems$opioid_date))
+```
+Area 9 was excluded from the area-specific EMS analysis because it contained wastewater measurements but no matched EMS calls (`PrimaryKey` was missing). Guadalupe was also excluded because its two EMS calls had missing area and week information (`matched_area` and `opioid_date`). Therefore, the analysis focuses on Areas 1–7. Forty additional EMS calls could not be assigned to a geographic area and were excluded from area-specific analyses.
+
+Forty-three calls had an assigned area but missing weekly dates. Their weeks were recovered using the original occurrence dates already available in `final`.
+
+```{r}
+# missing area, week
+final_ems <- unique(final[
+  !is.na(final$PrimaryKey),
+  c("PrimaryKey", "matched_area", "week_start_date")
+])
+
+table(
+  is.na(final_ems$matched_area),
+  is.na(final_ems$week_start_date)
+)
+
+# calls with an area but missing week
+unassigned_area_calls <- final_ems[
+  !is.na(final_ems$matched_area) &
+  is.na(final_ems$week_start_date) &
+  final_ems$matched_area %in% paste("Area", 1:7),
+  c("PrimaryKey", "matched_area")
+]
+
+# og occurrence dates
+unassigned_area_calls <- merge(
+  unassigned_area_calls,
+  original_ems[, c("PrimaryKey", "call_date")],
+  by = "PrimaryKey"
+)
+
+# assign to beginning of week
+unassigned_area_calls$opioid_date <- monday(
+  unassigned_area_calls$call_date
+)
+
+# recovered calls by area
+table(unassigned_area_calls$matched_area)
+```
+
+```{r}
+# recovered calls by area and week
+recovered_ems <- aggregate(
+  PrimaryKey ~ matched_area + opioid_date,
+  data = unassigned_area_calls,
+  FUN = length
+)
+
+names(recovered_ems)[3] <- "recovered_calls"
+
+# merge og and recovered weekly counts
+weekly_ems_updated <- merge(
+  weekly_ems,
+  recovered_ems,
+  by = c("matched_area", "opioid_date"),
+  all = TRUE
+)
+
+weekly_ems_updated$EMS_calls[
+  is.na(weekly_ems_updated$EMS_calls)
+] <- 0
+
+weekly_ems_updated$recovered_calls[
+  is.na(weekly_ems_updated$recovered_calls)
+] <- 0
+
+weekly_ems_updated$total_EMS_calls <-
+  weekly_ems_updated$EMS_calls +
+  weekly_ems_updated$recovered_calls
+
+weekly_ems_updated$opioid_date <-
+  as.Date(weekly_ems_updated$opioid_date)
+
+sum(weekly_ems_updated$total_EMS_calls)
+```
+
+```{r}
+# Create a complete weekly calendar for Areas 1-7
+area_week_calendar <- expand.grid(
+  matched_area = areas,
+  opioid_date = all_weeks
+)
+
+# Keep EMS counts within the study period
+ems_study <- weekly_ems_updated[
+  weekly_ems_updated$matched_area %in% areas &
+  weekly_ems_updated$opioid_date >= min(all_weeks) &
+  weekly_ems_updated$opioid_date <= max(all_weeks),
+  c("matched_area", "opioid_date", "total_EMS_calls")
+]
+
+# Match EMS counts to the complete calendar
+weekly_data <- merge(
+  area_week_calendar,
+  ems_study,
+  by = c("matched_area", "opioid_date"),
+  all.x = TRUE
+)
+
+# weeks without EMS calls -> zero
+weekly_data$total_EMS_calls[
+  is.na(weekly_data$total_EMS_calls)
+] <- 0
+
+# sort by area and date
+weekly_data <- weekly_data[
+  order(weekly_data$matched_area, weekly_data$opioid_date),
+]
+
+table(weekly_data$matched_area)
+sum(weekly_data$total_EMS_calls)
+sum(is.na(weekly_data$total_EMS_calls))
+```
+The complete EMS dataset contains 7 areas over 83 weeks. Weeks without EMS calls are assigned a count of zero. Missing wastewater measurements are handled separately and aren't assigned zero.
+
+```{r}
+# Compare EMS totals by area before and after matching
+aggregate(
+  total_EMS_calls ~ matched_area,
+  data = weekly_ems_updated[
+    weekly_ems_updated$matched_area %in% areas, ],
+  sum)
+
+aggregate(
+  total_EMS_calls ~ matched_area,
+  data = weekly_data,
+  sum)
+```
+
+## Task 3 (ems)
+```{r}
+par(mfrow = c(4, 2), mar = c(4, 4, 3, 1))
+
+# area's weekly EMS calls
+for (area in paste("Area", 1:7)) {
+
+  area_data <- weekly_data[
+    weekly_data$matched_area == area,]
+
+  area_data <- area_data[
+    order(area_data$opioid_date),]
+
+  plot(
+    area_data$opioid_date,
+    area_data$total_EMS_calls,
+    type = "l",
+    main = area,
+    xlab = "Week",
+    ylab = "Weekly EMS Calls")
+
+  points(
+    area_data$opioid_date,
+    area_data$total_EMS_calls,
+    pch = 16,
+    cex = 0.5)}
+
+par(mfrow = c(1, 1))
+```
+Areas 1–3 have more frequent EMS calls. Areas 4–5 have very sparse counts, which may make time-series modeling difficult. Area 2 appears to have the clearest downward trend. Annual seasonality cannot be confidently identified from only 83 weeks.
+
+```{r}
+# stationarity per area
+stationarity_results <- data.frame(
+  Area = character(),
+  ADF_pvalue = numeric(),
+  KPSS_pvalue = numeric()
+)
+
+for (area in areas) {
+
+  area_data <- weekly_data[
+    weekly_data$matched_area == area,
+  ]
+
+  area_data <- area_data[
+    order(area_data$opioid_date),
+  ]
+
+  x <- area_data$total_EMS_calls
+
+  adf_result <- tseries::adf.test(x)
+  kpss_result <- tseries::kpss.test(x, null = "Level")
+
+  stationarity_results <- rbind(
+    stationarity_results,
+    data.frame(
+      Area = area,
+      ADF_pvalue = adf_result$p.value,
+      KPSS_pvalue = kpss_result$p.value))}
+
+stationarity_results
+```
+Stationarity was assessed using the Augmented Dickey-Fuller (ADF) and KPSS tests at 0.05. Results varied across geographic areas. Areas 4, 5, and 7 showed evidence consistent with stationarity, while Area 1 showed evidence of nonstationarity. Area 2 produced conflicting test results, and Areas 3 and 6 had inconclusive results. These findings suggest that stationarity should be evaluated separately for each area rather than assumed across all areas.
+
+## Task 4 (ems)
+```{r}
+par(mfrow = c(4, 2), mar = c(4, 4, 3, 1))
+
+for (area in areas) {
+
+  area_data <- weekly_data[
+    weekly_data$matched_area == area,]
+
+  area_data <- area_data[
+    order(area_data$opioid_date),]
+
+  x <- area_data$total_EMS_calls
+
+  acf(x, lag.max = 20, main = paste("ACF", area))
+  pacf(x, lag.max = 20, main = paste("PACF", area))}
+
+par(mfrow = c(1, 1))
+```
+ACF and PACF plots were examined for weekly EMS calls across Areas 1–7 using 20 lags. Overall, the plots did not reveal a consistent strong autocorrelation pattern across geographic areas. Areas 4 and 5 had particularly sparse call counts, limiting the usefulness of their autocorrelation patterns. These results suggest that temporal dependence in EMS calls may vary by area.
+
+## Task 3 (wastewater)
+```{r}
+# wastewater for 1-7
+biomarker_data <- unique(final[
+  !is.na(final$matched_area) &
+  !is.na(final$opioid_date) &
+  !is.na(final$target),
+  c("matched_area", "opioid_date", "target", "pnml")])
+
+biomarker_data$opioid_date <- as.Date(biomarker_data$opioid_date)
+biomarker_data$pnml <- as.numeric(biomarker_data$pnml)
+
+head(biomarker_data)
+table(biomarker_data$target)
+table(biomarker_data$matched_area)
+```
+
+```{r}
+# count measurements
+measurement_counts <- aggregate(
+  pnml ~ matched_area + opioid_date + target,
+  data = biomarker_data,
+  FUN = length
+)
+
+duplicates <- measurement_counts[
+  measurement_counts$pnml > 1,
+]
+
+duplicates
+```
+
+```{r}
+# Display the actual duplicate measurements
+for (i in 1:nrow(duplicates)) {
+
+  print(
+    biomarker_data[
+      biomarker_data$matched_area == duplicates$matched_area[i] &
+      biomarker_data$opioid_date == duplicates$opioid_date[i] &
+      biomarker_data$target == duplicates$target[i],])}
+```
+
+```{r}
+# average the measurements
+weekly_biomarkers <- aggregate(
+  pnml ~ matched_area + opioid_date + target,
+  data = biomarker_data,
+  FUN = function(x) {
+    if (all(is.na(x))) NA_real_ else mean(x, na.rm = TRUE)})
+
+measurement_counts <- aggregate(
+  pnml ~ matched_area + opioid_date + target,
+  data = weekly_biomarkers,
+  FUN = length)
+
+sum(measurement_counts$pnml > 1)
+
+head(weekly_biomarkers)
+```
+
+```{r}
+nrow(weekly_biomarkers)
+
+table(weekly_biomarkers$target)
+
+sum(is.na(weekly_biomarkers$pnml))
+```
+The main time-series diagnostics include codeine, fentanyl, norfentanyl, noroxycodone, and oxycodone. 6-acetylmorphine was excluded because it had only two observed measurements, heroin had no observed measurements, and xylazine had substantially fewer observations than the other biomarkers. All eight biomarkers are retained in the combined dataset.
+
+## Wastewater plots
+```{r}
+targets_to_plot <- c(
+  "codeine",
+  "fentanyl",
+  "norfentanyl",
+  "noroxycodone",
+  "oxycodone",
+  "xylazine"
+)
+
+for (drug in targets_to_plot) {
+
+  par(mfrow = c(4, 2), mar = c(4, 4, 3, 1))
+
+  for (area in areas) {
+
+    area_data <- weekly_biomarkers[
+      weekly_biomarkers$matched_area == area &
+      weekly_biomarkers$target == drug,
+    ]
+
+    area_data <- area_data[order(area_data$opioid_date), ]
+
+    plot(
+      area_data$opioid_date,
+      log1p(area_data$pnml),
+      type = "p",
+      main = paste(area, "-", drug),
+      xlab = "Week",
+      ylab = paste("log(1 +", drug, "PNML)"))}}
+
+par(mfrow = c(1, 1))
+```
+
+## Missing wastewater
+```{r}
+missing_weeks <- expand.grid(
+  matched_area = areas,
+  target = targets,
+  opioid_date = all_weeks
+)
+
+missing_weeks <- merge(
+  missing_weeks,
+  weekly_biomarkers,
+  by = c("matched_area", "target", "opioid_date"),
+  all.x = TRUE
+)
+
+missing_summary <- aggregate(
+  is.na(pnml) ~ matched_area + target,
+  data = missing_weeks,
+  FUN = sum
+)
+
+names(missing_summary)[3] <- "Missing_weeks"
+
+missing_summary
+```
+
+```{r}
+gap_results <- data.frame(
+  Area = character(),
+  Drug = character(),
+  Max_consecutive_missing = numeric()
+)
+
+for (area in areas) {
+  for (drug in targets) {
+
+    d <- missing_weeks[
+      missing_weeks$matched_area == area &
+      missing_weeks$target == drug,]
+
+    d <- d[order(d$opioid_date), ]
+
+    gaps <- rle(is.na(d$pnml))
+
+    max_gap <- if (any(gaps$values)) {
+      max(gaps$lengths[gaps$values])
+    } else {
+      0}
+
+    gap_results <- rbind(
+      gap_results,
+      data.frame(
+        Area = area,
+        Drug = drug,
+        Max_consecutive_missing = max_gap))}}
+
+gap_results
+```
+
+wastewater stationarity
+Because wastewater measurements have missing weeks, removing missing values would incorrectly treat observations from nonconsecutive weeks as adjacent. The following function extracts the longest uninterrupted run of observed weekly measurements. This preserves the weekly spacing within the selected segment.
+```{r}
+# longest consecutive run of observed weekly measurements
+longest_run <- function(x) {
+  as.numeric(stats::na.contiguous(ts(x)))}
+```
+
+```{r}
+stationarity_biomarkers <- data.frame(
+  Area = character(),
+  Drug = character(),
+  Observations = numeric(),
+  ADF_pvalue = numeric(),
+  KPSS_pvalue = numeric())
+
+for (area in areas) {
+  for (drug in targets) {
+
+    area_data <- weekly_biomarkers[
+      weekly_biomarkers$matched_area == area &
+      weekly_biomarkers$target == drug,
+    ]
+
+    area_data <- area_data[order(area_data$opioid_date), ]
+
+    x <- rep(NA_real_, length(all_weeks))
+    positions <- match(area_data$opioid_date, all_weeks)
+    x[positions] <- area_data$pnml
+
+    x <- log1p(x)
+    x <- longest_run(x)
+
+    if (length(x) >= 20 && sd(x) > 0) {
+
+      adf_result <- tseries::adf.test(x)
+      kpss_result <- tseries::kpss.test(x, null = "Level")
+
+      stationarity_biomarkers <- rbind(
+        stationarity_biomarkers,
+        data.frame(
+          Area = area,
+          Drug = drug,
+          Observations = length(x),
+          ADF_pvalue = adf_result$p.value,
+          KPSS_pvalue = kpss_result$p.value))}}}
+
+stationarity_biomarkers
+```
+The ADF and KPSS tests assess stationarity separately for each area and biomarker. These results use the longest uninterrupted weekly segment and the log1p scale. Series with fewer than 20 consecutive observations or no variation are not tested. Because the usable segment may be shorter than te full study period, the number of observations should be considered when interpreting the results.
+
+## Task 4 (wastewater)
+```{r}
+for (drug in targets) {
+
+  par(mfrow = c(4, 2), mar = c(4, 4, 3, 1))
+
+  for (area in areas) {
+
+    x <- weekly_panel[[paste0("pnml_", drug)]][
+      weekly_panel$matched_area == area]
+
+    x <- log1p(x)
+    x <- longest_run(x)
+
+    if (length(x) < 20 || sd(x) == 0) {
+
+      plot.new()
+      title(main = paste("ACF", area, "- insufficient data"))
+
+      plot.new()
+      title(main = paste("PACF", area, "- insufficient data"))
+
+    } else {
+
+      acf(
+        x,
+        lag.max = min(20, length(x) - 1),
+        main = paste("ACF", area, drug)
+      )
+
+      pacf(
+        x,
+        lag.max = min(20, length(x) - 1),
+        main = paste("PACF", area, drug))}}}
+
+par(mfrow = c(1, 1))
+```
+The ACF and PACF plots suggest that autocorrelation patterns vary across geographic areas and biomarkers. Areas with longer uninterrupted measurement histories provide more interpretable autocorrelation patterns. These differences suggest that temporal dependence should be considered when evaluating wastewater–EMS associations. Prewhitening or accounting for autoregressive structure may help reduce spurious cross-correlations. Because adjacent weekly observations may be correlated, associations across neighboring lags should be interpreted collectively rather than treating each lag as an independent finding.
+
+
+
+
