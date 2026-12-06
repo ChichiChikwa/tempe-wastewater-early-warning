@@ -4,4 +4,823 @@ output: pdf_document
 authors: Emily Han, Kaya Dua & Chisunta Chikwamu
 ---
 
+
 # EDA
+=======
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(hexbin)
+library(lubridate)
+library(patchwork)
+library(tidyverse)
+library(sf)
+library(here)
+library(tigris)
+
+final <- read.csv(here("data", "processed", "final merged dataset.csv"))
+fig_dir <- here("outputs", "figures")
+dir.create(fig_dir, recursive = TRUE, showWarnings = FALSE)
+print(fig_dir)   # check: should end in tempe-wastewater-early-warning/outputs/figures
+
+# Draws a base R plot in the document AND saves it as a PNG
+save_base <- function(name, draw, width = 8, height = 5) {
+  draw()
+  png(file.path(fig_dir, paste0(name, ".png")),
+      width = width, height = height, units = "in", res = 300)
+  draw()
+  invisible(dev.off())
+}
+```
+
+
+
+
+## Categorical EDA
+
+This section looks at the categorical variables: wastewater area, call source, neighborhood and drug. The data was already filtered to drug-related calls, so `InitialCaseTypeTrans` and `InitialCaseTypeGroup` have only one level. We show this in the overview, then leave them out.
+
+### 1. Prepare the data
+
+Each call repeats once per drug in `final`. We build three tables:
+
+* `calls`: one row per call
+* `samples`: one row per area + week + drug (each wastewater result once)
+* `weekly`: one row per area + week, with the number of calls (the outcome)
+
+```{r cat-prep}
+cat_df <- final
+
+# Clean text columns: remove extra spaces, turn "" into NA
+txt <- sapply(cat_df, is.character)
+cat_df[txt] <- lapply(cat_df[txt], function(x) {
+  x <- trimws(x)
+  x[x == ""] <- NA
+  x
+})
+
+table(cat_df$target, useNA = "ifany")   # drug names before cleaning
+
+# Same fixes as in "Calculating Weekly Call Amounts"
+cat_df$target[cat_df$target %in% "6-acetylmorphine"] <- "6-Acetylmorphine"
+cat_df$opioid_date <- as.Date(cat_df$opioid_date)
+cat_df$logpnml     <- log1p(cat_df$pnml)
+
+cat("Rows in final:", nrow(cat_df), "\n")
+cat("Rows per call (top) -> number of calls (bottom):\n")
+print(table(table(cat_df$PrimaryKey)))
+
+# calls: one row per call
+calls <- cat_df[!is.na(cat_df$PrimaryKey) & !duplicated(cat_df$PrimaryKey), ]
+
+# samples: one row per area + week + drug
+samples <- cat_df[!is.na(cat_df$matched_area) & !is.na(cat_df$target), ]
+samples <- samples[!duplicated(samples[, c("matched_area", "opioid_date", "target")]), ]
+
+# weekly: one row per area + week, with the number of distinct calls
+aw     <- cat_df[!is.na(cat_df$matched_area) & !is.na(cat_df$opioid_date), ]
+keys   <- unique(aw[!is.na(aw$PrimaryKey), c("matched_area", "opioid_date", "PrimaryKey")])
+counts <- aggregate(PrimaryKey ~ matched_area + opioid_date, data = keys, FUN = length)
+names(counts)[3] <- "n_calls"
+weekly <- merge(unique(aw[, c("matched_area", "opioid_date")]), counts, all.x = TRUE)
+weekly$n_calls[is.na(weekly$n_calls)] <- 0
+weekly <- weekly[order(weekly$matched_area, weekly$opioid_date), ]
+
+# Check: n_distinct(PrimaryKey) later counts NA as one extra "call"
+has_na_key <- tapply(aw$PrimaryKey, paste(aw$matched_area, aw$opioid_date),
+                     function(x) any(is.na(x)))
+cat("Area-weeks where an NA PrimaryKey adds 1 to no.ems.calls:", sum(has_na_key), "\n")
+
+cat_vars <- c("matched_area", "CharacterArea", "CallReceivedType",
+              "CallReceivedGroup", "InitialCaseTypeTrans", "InitialCaseTypeGroup")
+for (v in cat_vars) calls[[v]] <- factor(calls[[v]])
+
+samples$target       <- factor(samples$target)
+samples$matched_area <- factor(samples$matched_area)
+weekly$matched_area  <- factor(weekly$matched_area)
+
+cat("Unique calls:       ", nrow(calls), "\n")
+cat("Wastewater samples: ", nrow(samples), "\n")
+cat("Area-weeks:         ", nrow(weekly), "\n")
+```
+
+**Findings.** 
+
+There are 1,323 unique calls, 5,173 wastewater samples and 655 area-weeks (8 areas × about 82 weeks). Most calls (1,082) appear 8 times in `final`, once per drug. 155 calls appear 7 times, most likely because Xylazine has fewer measurements (1,351 rows, against about 1,525 for most other drugs). 86 calls appear only once, with no drug attached (85 rows have no `target`). The drug name 6-Acetylmorphine was spelled two ways (59 rows in lowercase), and we merged them.
+
+The most important result is the check on `PrimaryKey`. In 288 of the 655 area-weeks (44%), a missing `PrimaryKey` adds one false call to `no.ems.calls`. These 288 area-weeks are exactly the weeks with zero calls (see the outcome table below). So in `no.ems.calls`, every week with no calls is recorded as 1 instead of 0.
+
+**For modelling:** 
+
+This must be fixed before modelling. Compute the outcome with `n_distinct(PrimaryKey, na.rm = TRUE)`. Without this fix, zero weeks look like one-call weeks, which hides the true zeros, adds false calls in the small areas, and weakens the link with wastewater levels.
+
+### 2. Overview: levels and missing values
+
+```{r cat-overview}
+top_level <- function(x) {
+  t <- table(x)
+  if (length(t) == 0) NA else names(which.max(t))
+}
+
+overview <- data.frame(
+  variable    = cat_vars,
+  n_levels    = sapply(calls[cat_vars], function(x) length(unique(na.omit(x)))),
+  n_missing   = sapply(calls[cat_vars], function(x) sum(is.na(x))),
+  pct_missing = sapply(calls[cat_vars], function(x) round(100 * mean(is.na(x)), 1)),
+  most_common = sapply(calls[cat_vars], top_level),
+  row.names   = NULL
+)
+overview
+
+cat("Calls with no wastewater area (dropped later):",
+    sum(is.na(calls$matched_area)), "\n")
+```
+
+**Findings.** 
+
+`InitialCaseTypeTrans` and `InitialCaseTypeGroup` have only one level each, so they cannot explain changes in calls and are left out. Calls fall in 8 wastewater areas (Area 1 to Area 7, plus Guadalupe) and 8 neighborhoods. 40 calls (3%) have no `matched_area`. These calls cannot be linked to a wastewater sample, so they are dropped from the weekly counts.
+
+**For modelling:** 
+
+Only 3% of calls are lost, so weekly counts are close to complete. The model predicts calls *inside the wastewater catchment areas* only.
+
+### 3. One variable at a time
+
+This helper prints a count + percent table, draws a bar plot and saves it.
+
+```{r cat-helper}
+cat_summary <- function(x, title, file, top = 10, keep_order = FALSE) {
+  tab <- table(x, useNA = "ifany")
+  names(tab)[is.na(names(tab))] <- "(missing)"
+  if (!keep_order) tab <- sort(tab, decreasing = TRUE)
+
+  out <- data.frame(level   = names(tab),
+                    count   = as.vector(tab),
+                    percent = round(100 * as.vector(tab) / sum(tab), 1))
+  if (nrow(out) > top) {
+    cat("Showing top", top, "of", nrow(out), "levels\n")
+    out <- out[1:top, ]
+    tab <- tab[1:top]
+  }
+  print(out, row.names = FALSE)
+
+  names(tab) <- substr(names(tab), 1, 30)   # shorten very long labels
+  draw <- function() {
+    if (max(nchar(names(tab))) > 6) {
+      old <- par(mar = c(4, 14, 3, 1))
+      barplot(rev(tab), horiz = TRUE, las = 1, main = title, cex.names = 0.7,
+              xlab = "Number of calls", col = "lightblue")
+      par(old)
+    } else {
+      barplot(tab, las = 2, main = title, ylab = "Number of calls", col = "lightblue")
+    }
+  }
+  save_base(file, draw)
+  invisible(out)
+}
+```
+
+```{r cat-one, fig.height=4}
+cat_summary(calls$matched_area,      "Calls by wastewater area", "cat_calls_by_area")
+cat_summary(calls$CallReceivedType,  "How the call came in",     "cat_call_received_type")
+cat_summary(calls$CallReceivedGroup, "Who started the call",     "cat_call_received_group")
+cat_summary(calls$CharacterArea,     "Top 10 neighborhoods",     "cat_top10_neighborhoods")
+```
+
+**Findings.** 
+
+Calls are very uneven across areas. Area 1 has the most calls (521, about 39%) and Area 2 is second (393, about 30%). Together they hold about 69% of all calls. Areas 3, 7 and 6 have about 85 to 120 calls each. Area 5 (42), Area 4 (10) and Guadalupe (2) have very few.
+
+Most calls came through the Non-Emergency Line (about 61%), then Officer Initiated (about 22%) and the 911 System (about 17%). About 78% of calls were community generated and 22% officer initiated.
+
+The busiest neighborhoods are Apache, Rio Salado/Downtown/ASU and Alameda (about 260 to 275 calls each), followed by Papago/North Tempe (about 205).
+
+**For modelling:** 
+
+The areas have very different call levels, so we should not pool raw counts across areas. Areas 1 and 2 have enough calls for a weekly time series. Areas 4 and 5 and Guadalupe have too few calls to model alone, so they should be left out or combined. Most calls come from the community, so the counts mostly reflect community demand. But about 1 in 5 calls is officer initiated, which reflects police activity rather than drug use. A sensitivity analysis without officer-initiated calls would check this.
+
+
+```{r cat-nested}
+hood_area <- table(calls$CharacterArea, calls$matched_area)
+areas_per_hood <- rowSums(hood_area > 0)
+cat("Number of wastewater areas each neighborhood falls in:\n")
+table(areas_per_hood)
+```
+**Findings.** 
+
+Only 2 of the 8 neighborhoods fall inside a single wastewater area. 4 neighborhoods fall in 2 areas, 1 falls in 3 areas and 1 falls in 4 areas. So neighborhood boundaries and wastewater catchment boundaries do not line up.
+
+**For modelling:** 
+
+`CharacterArea` and `matched_area` are not the same variable, and neighborhood cannot stand in for area. Because each wastewater sample belongs to one catchment area, `matched_area` is the right unit for the model. Neighborhood should not be used as a predictor of area-level calls, because one neighborhood mixes calls from several areas.
+
+```{r cat-year}
+yr <- format(weekly$opioid_date, "%Y")
+year_tab <- data.frame(
+  weeks_in_data = tapply(weekly$opioid_date, yr, function(d) length(unique(d))),
+  total_calls   = tapply(weekly$n_calls, yr, sum)
+)
+year_tab$calls_per_week <- round(year_tab$total_calls / year_tab$weeks_in_data, 1)
+year_tab
+```
+
+**Findings.** 
+
+Calls per week (all areas together) dropped from 19.3 in 2024 (578 calls over 30 weeks) to 12.7 in 2025 (660 calls over 52 weeks), a fall of about 34%. Note that 2024 only covers June to December, which includes the summer peak, while 2025 covers the full year. So part of this drop comes from the months covered, not only from a real decline.
+
+**For modelling:** 
+
+There is a downward trend over time, which agrees with the decline seen in the Temporal section. ARIMA needs a stable mean, so we will likely need differencing (d = 1) or a time-trend term. To compare the years fairly, compare the same months (June to December) in 2024 and 2025.
+
+
+```{r cat-month-area}
+wk_month <- factor(as.integer(format(weekly$opioid_date, "%m")),
+                   levels = 1:12, labels = month.abb)
+month_area <- tapply(weekly$n_calls, list(wk_month, weekly$matched_area), mean)
+round(month_area, 1)
+
+save_base("cat_month_by_area", function() {
+  old <- par(mar = c(4, 4, 3, 8), xpd = TRUE)
+  cols <- hcl.colors(ncol(month_area), "Set 2")
+  matplot(month_area, type = "b", pch = 19, lty = 1, col = cols, xaxt = "n",
+          xlab = "Month", ylab = "Mean weekly EMS calls",
+          main = "Mean weekly EMS calls by month and area")
+  axis(1, at = 1:12, labels = month.abb)
+  legend("topright", inset = c(-0.25, 0), legend = colnames(month_area),
+         col = cols, pch = 19, cex = 0.7, bty = "n")
+  par(old)
+})
+
+# How many weeks of each month are in the data
+table(format(unique(weekly$opioid_date), "%b"))[month.abb]
+```
+
+**Findings.** 
+
+Areas 1 and 2 show a clear summer peak. Mean weekly calls are highest in August (about 9 in Area 1 and 7 in Area 2) and stay high in September in Area 1 (about 8). They are lowest in April (about 3.5 in Area 1 and 2.5 in Area 2). Area 1 also has a short peak in February (about 7). The smaller areas stay below about 2.5 calls per week all year with no clear pattern. Area 9 has zero calls in every month: it has wastewater samples but no matched calls.
+
+The data runs from June 3, 2024 to December 29, 2025 (83 weeks, about 1.6 years). So June to December appear in two years, while January to May appear only once (2025). The January–May values rest on one year each, which also had lower call levels overall.
+
+**For modelling:** 
+
+The summer peak suggests seasonality. But 83 weeks is less than two full yearly cycles (104 weeks), so a seasonal ARIMA with a 52-week season cannot be estimated reliably. A non-seasonal ARIMA with a summer indicator (June to September) or month indicators is safer.
+
+
+
+```{r cat-outcome}
+outcome_tab <- do.call(rbind, tapply(weekly$n_calls, weekly$matched_area, function(x)
+  c(weeks = length(x), mean = mean(x), var = var(x), median = median(x),
+    min = min(x), max = max(x), zero_weeks = sum(x == 0))))
+outcome_tab <- cbind(outcome_tab, var_to_mean = outcome_tab[, "var"] / outcome_tab[, "mean"])
+round(outcome_tab, 2)
+
+save_base("cat_weekly_calls_by_area", function() {
+  boxplot(n_calls ~ matched_area, data = weekly, col = "orange", las = 2,
+          main = "Weekly EMS calls, by area", xlab = "", ylab = "EMS calls per week")
+})
+```
+
+
+**Findings.** 
+
+Weekly calls per area are small counts. Area 1 has a mean of 6.18 calls per week (median 6, range 1 to 14, no zero weeks), and Area 2 has a mean of 4.58 (median 4, range 0 to 13, 3 zero weeks). Areas 3, 6 and 7 average 1.0 to 1.4 calls per week, with 20 to 34 zero weeks out of 82. Area 5 averages 0.51 (51 zero weeks), and Area 4 averages 0.12 (75 zero weeks). Area 9 has zero calls in all 82 weeks.
+
+The variance-to-mean ratio is between 1.14 and 1.81. It is highest in Area 2 (1.81) and Area 1 (1.39), and close to 1 in the smaller areas (1.14 to 1.23).
+
+**For modelling:** 
+
+All ratios are above 1, so there is mild overdispersion, mostly in Areas 1 and 2. A negative binomial model is safer than Poisson for these two areas, while Poisson is reasonable for Areas 3, 5, 6 and 7. Area 9 has no calls and Area 4 is almost all zeros, so they give no signal and should be left out. The counts are small and not normally distributed, so for ARIMA we should model `log(1 + calls)`, and fit it only for Areas 1 and 2, where counts are large enough.
+
+
+
+
+Missing weeks matter: `lag()` and ARIMA assume the rows are back-to-back weeks.
+
+```{r cat-gaps}
+gap_info <- do.call(rbind, lapply(split(weekly, weekly$matched_area), function(d) {
+  dates <- sort(unique(d$opioid_date))
+  data.frame(first          = min(dates),
+             last           = max(dates),
+             weeks_present  = length(dates),
+             weeks_expected = round(as.numeric(max(dates) - min(dates)) / 7) + 1)
+}))
+gap_info$weeks_missing <- gap_info$weeks_expected - gap_info$weeks_present
+gap_info
+```
+
+**Findings.** 
+
+All areas run from June 3, 2024 to December 29, 2025, which should be 83 weeks. Each area is missing 1 week, and Area 2 is missing 2 weeks.
+
+**For modelling:**
+
+The gaps are small, but they still matter. Without the missing weeks, `lag(logpnml, 1)` reaches back two weeks at that point, so lag correlations are slightly off. Before fitting ARIMA, we should add the missing weeks as rows (`tidyr::complete()`) and fill them, so each area has 83 regular weekly steps.
+
+### 5. Wastewater drug levels by drug
+
+Number of samples per drug and area. This is the most data each correlation can use before missing values are removed.
+
+```{r cat-drug-n}
+table(samples$target, samples$matched_area)
+```
+
+```{r cat-drug-missing}
+drug_tab <- data.frame(
+  samples     = as.vector(table(samples$target)),
+  pct_missing = tapply(samples$pnml, samples$target,
+                       function(x) round(100 * mean(is.na(x)), 1)),
+  pct_zero    = tapply(samples$pnml, samples$target,
+                       function(x) round(100 * mean(x == 0, na.rm = TRUE), 1)),
+  median_log  = tapply(samples$logpnml, samples$target,
+                       function(x) round(median(x, na.rm = TRUE), 2))
+)
+drug_tab[order(-drug_tab$pct_missing), ]
+
+# Percent missing, by drug and area
+miss_area <- tapply(is.na(samples$pnml), list(samples$target, samples$matched_area), mean)
+round(100 * miss_area, 1)
+
+save_base("cat_pct_missing_by_drug", function() {
+  old <- par(mar = c(4, 12, 3, 1))
+  ord <- order(drug_tab$pct_missing)
+  barplot(drug_tab$pct_missing[ord], names.arg = rownames(drug_tab)[ord],
+          horiz = TRUE, las = 1, col = "grey60",
+          main = "Percent of samples with missing drug level", xlab = "%")
+  par(old)
+})
+```
+
+**Findings.** 
+
+Missing values differ a lot by drug. Heroin and 6-Acetylmorphine are missing in almost 100% of samples, and Xylazine in about 87%. The other five drugs are missing in only about 7 to 11% of samples: Fentanyl (about 7%), Oxycodone (about 8%), Norfentanyl (about 9%), Noroxycodone (about 11%) and Codeine (about 11%).
+
+**For modelling:** 
+
+Heroin, 6-Acetylmorphine and Xylazine have too few observed values to use as predictors, so they should be dropped. Fentanyl, Oxycodone, Norfentanyl, Noroxycodone and Codeine are the usable predictors. Their few gaps can be filled, for example by carrying the last value forward, because ARIMA cannot use weeks with a missing predictor.
+
+
+```{r cat-drug-levels}
+save_base("cat_logpnml_by_drug", function() {
+  old <- par(mar = c(4, 12, 3, 1))
+  boxplot(logpnml ~ target, data = samples, horizontal = TRUE, las = 1,
+          col = "lightblue", main = "Log drug level by drug",
+          xlab = "log(1 + pnml)", ylab = "")
+  par(old)
+})
+```
+**Findings.** 
+
+The drugs are on very different scales. Among the usable drugs, Fentanyl has the highest median level (about 5.0 on the log scale), then Oxycodone (about 4.6), Noroxycodone (about 4.3), Norfentanyl (about 3.7) and Codeine (about 2.7). Xylazine is low (about 1.5). The boxes for 6-Acetylmorphine and Heroin are based on very few observed values, so they are not reliable. After `log1p`, the levels look roughly symmetric, with a few low outliers for Fentanyl, Oxycodone, Noroxycodone and Codeine.
+
+**For modelling:** 
+
+Use the log scale, and standardize each drug (z-score) before comparing effect sizes across drugs. Fentanyl and Norfentanyl, and Oxycodone and Noroxycodone, are each a drug and its breakdown product. They will likely move together, so including both of a pair in one model may cause multicollinearity. Check their correlation and keep one from each pair if it is high.
+
+### 6. Map: calls by census tract and wastewater areas
+
+Static map (no online map tiles, works in PDF). `tigris` downloads tract shapes once and then uses the cache.
+
+```{r cat-map, message=FALSE, warning=FALSE}
+options(tigris_use_cache = TRUE)
+
+# Unique calls per census tract
+tract_counts <- final %>%
+  filter(!is.na(CensusTractID)) %>%
+  distinct(PrimaryKey, CensusTractID) %>%
+  mutate(GEOID = sprintf("%011.0f", CensusTractID)) %>%
+  count(GEOID, name = "unique_calls")
+
+tempe_tracts <- tracts(state = "AZ", county = "Maricopa", year = 2023,
+                       progress_bar = FALSE) %>%
+  inner_join(tract_counts, by = "GEOID") %>%
+  st_transform(4326)
+
+# Outline of each wastewater area, built from its call locations
+area_hulls <- final %>%
+  filter(!is.na(matched_area), !is.na(Longitude), !is.na(Latitude)) %>%
+  distinct(PrimaryKey, matched_area, Longitude, Latitude) %>%
+  st_as_sf(coords = c("Longitude", "Latitude"), crs = 4326) %>%
+  group_by(matched_area) %>%
+  summarise(area_calls = n(),
+            geometry = st_convex_hull(st_union(geometry)), .groups = "drop")
+
+map_plot <- ggplot() +
+  geom_sf(data = tempe_tracts, aes(fill = unique_calls),
+          color = "white", linewidth = 0.2) +
+  scale_fill_distiller(palette = "YlOrRd", direction = 1,
+                       name = "Unique calls\nper tract") +
+  geom_sf(data = area_hulls, aes(color = matched_area),
+          fill = NA, linewidth = 1) +
+  scale_color_brewer(palette = "Set2", name = "Wastewater area") +
+  geom_sf_label(data = area_hulls,
+                aes(label = paste0(matched_area, "\n", area_calls, " calls")),
+                size = 2.5) +
+  theme_void() +
+  labs(title = "Unique calls by census tract, with wastewater areas",
+       subtitle = "Tempe, AZ (one row per call)")
+map_plot
+
+ggsave(file.path(fig_dir, "cat_map_tracts_and_areas.png"), map_plot,
+       width = 8, height = 7, dpi = 300, bg = "white")
+```
+**Findings.**
+
+The tracts with the most calls (over 120) are in north Tempe, near Downtown and ASU, at the north edge of Areas 2 and 5. Other high-call tracts sit around Areas 2, 6 and 7. South Tempe has fewer calls per tract. Area 1 covers the largest part of the city, which helps explain why it has the most calls. The area outlines overlap on the map. This is partly because each outline is drawn around its call locations (a convex hull), not from the true sewer boundaries.
+
+**For modelling:** 
+
+Each area has its own wastewater sample, so each area is a separate time series. Areas differ a lot in size, so differences in call counts partly reflect population, not only drug use. Modelling each area separately, or adding area as a factor, handles this.
+
+### Summary: what this EDA means for the time-series model
+
+* **Fix the outcome first:** in 288 of 655 area-weeks (44%), `no.ems.calls` counts a missing `PrimaryKey` as one call. These are exactly the weeks with zero calls, so every zero week is recorded as 1. Compute the outcome with `n_distinct(PrimaryKey, na.rm = TRUE)` before any modelling.
+* **Which areas to model:** Areas 1 and 2 hold about 69% of the 1,323 calls, with means of 6.18 and 4.58 calls per week and almost no zero weeks. They are the best candidates for a weekly time series. Areas 3, 6 and 7 (about 1 call per week, 20–34 zero weeks) suit a count model better. Area 9 (no calls), Area 4 (75 of 82 weeks zero), Area 5 (51 zero weeks) and Guadalupe (2 calls) give too little signal and should be left out or combined.
+* **Unit of analysis:** use `matched_area`. Neighborhoods do not line up with catchments: 6 of 8 neighborhoods fall in two or more areas.
+* **Outcome distribution:** small counts with mild overdispersion (variance-to-mean 1.14 to 1.81, highest in Area 2) → negative binomial for Areas 1 and 2, Poisson for the smaller areas, or `log(1 + calls)` for ARIMA.
+* **Trend and season:** calls per week fell from 19.3 (June–Dec 2024) to 12.7 (2025), partly a real decline and partly because 2024 only covers the busier months → likely differencing (d = 1). Calls peak in August–September and are lowest in April in Areas 1 and 2. With only 83 weeks (less than two yearly cycles), a 52-week seasonal term is not reliable, so use non-seasonal ARIMA with a summer indicator.
+* **Regular weeks:** each area is missing 1 week (Area 2 is missing 2) between June 2024 and December 2025 → add and fill missing weeks before using `lag()` or ARIMA.
+* **Predictors:** drop Heroin, 6-Acetylmorphine (almost 100% missing) and Xylazine (about 87% missing). Use Fentanyl, Oxycodone, Norfentanyl, Noroxycodone and Codeine (about 7–11% missing) on the log scale, standardized. Check the parent–metabolite pairs (Fentanyl/Norfentanyl, Oxycodone/Noroxycodone) for multicollinearity.
+* **Call source:** about 78% of calls are community generated, so counts mostly reflect community demand. A check without officer-initiated calls (22%) would show whether police activity affects the results.
+
+
+Calculating Weekly Call Amounts
+```{r}
+final$opioid_date <- ymd(final$opioid_date)
+final$logpnml <- log1p(final$pnml)
+final$target <- factor(final$target)
+final <- final |> 
+  mutate(target = fct_recode(target,
+                             "6-Acetylmorphine" = "6-acetylmorphine"))
+
+# creating a total number of EMS calls per week variable
+final <- final |> 
+  group_by(opioid_date, matched_area) |>
+  mutate(no.ems.calls = n_distinct(PrimaryKey)) |> # calls that have a distinct primary key
+  ungroup()
+```
+
+Continuous Variables
+```{r}
+continuous_data <- final[, c(
+  "Latitude",
+  "Longitude",
+  "pnml"
+)]
+
+summary(continuous_data)
+
+sapply(continuous_data, sd, na.rm = TRUE)
+
+continuous_stats <- data.frame(
+  Variable = names(continuous_data),
+  Mean = sapply(continuous_data, mean, na.rm = TRUE),
+  Median = sapply(continuous_data, median, na.rm = TRUE),
+  SD = sapply(continuous_data, sd, na.rm = TRUE),
+  Min = sapply(continuous_data, min, na.rm = TRUE),
+  Q1 = sapply(continuous_data, quantile, 0.25, na.rm = TRUE),
+  Q3 = sapply(continuous_data, quantile, 0.75, na.rm = TRUE),
+  Max = sapply(continuous_data, max, na.rm = TRUE)
+)
+
+continuous_stats
+
+# missing
+colSums(is.na(continuous_data))
+colMeans(is.na(continuous_data)) * 100
+
+# histogram
+par(mfrow = c(3, 1))
+
+for (variable in names(continuous_data)) {
+  hist(
+    continuous_data[[variable]],
+    main = paste("Distribution of", variable),
+    xlab = variable,
+    col = "steelblue",
+    border = "white",
+    breaks = 40
+  )
+}
+
+par(mfrow = c(1, 1))
+
+# boxplot
+par(mfrow = c(3, 1))
+
+for (variable in names(continuous_data)) {
+  boxplot(
+    continuous_data[[variable]],
+    main = paste("Boxplot of", variable),
+    ylab = variable,
+    col = "steelblue"
+  )
+}
+
+par(mfrow = c(1, 1))
+
+# PNML looks pretty right skewed. Also, approx. 40.75% of PNML measurements are missing.
+```
+
+Temporal Variables
+```{r}
+# unique primary keys
+calls <- final[!duplicated(final$PrimaryKey), ]
+
+range(calls$opioid_date, na.rm = TRUE)
+
+length(unique(calls$PrimaryKey))
+
+summary(final[, c(
+  "year",
+  "month",
+  "weekstart",
+  "OccurrenceHour",
+  "OccurrenceWeek",
+  "OccurrenceDatePart",
+  "OccurrenceWeekday"
+)])
+
+# missing
+colSums(is.na(final[, c(
+  "year",
+  "month",
+  "weekstart",
+  "OccurrenceHour",
+  "OccurrenceWeek",
+  "OccurrenceDatePart",
+  "OccurrenceWeekday",
+  "opioid_date"
+)]))
+
+# calls by month
+month_counts <- table(factor(
+  calls$month,
+  levels = 1:12,
+  labels = month.abb
+))
+
+barplot(
+  month_counts,
+  main = "Number of Calls by Month",
+  xlab = "Month",
+  ylab = "Number of Calls",
+  col = "steelblue"
+)
+
+# calls by hour
+hour_counts <- table(factor(
+  calls$OccurrenceHour,
+  levels = 0:23
+))
+
+barplot(
+  hour_counts,
+  main = "Number of Calls by Hour",
+  xlab = "Hour of Day",
+  ylab = "Number of Calls",
+  col = "steelblue"
+)
+
+length(unique(final$opioid_date))
+
+range(final$opioid_date, na.rm = TRUE)
+
+# group pnml by date
+weekly_pnml <- split(
+  final$pnml,
+  final$opioid_date
+)
+
+# missing
+pnml_values_per_week <- sapply(weekly_pnml, function(x) {
+  length(unique(x[!is.na(x)]))
+})
+
+table(pnml_values_per_week)
+
+# Monthly call counts are highest between June and September, September shows greatest volume. Hourly call frequency is highest between approx 10 AM and 5 PM. Daily and weekly call frequencies fluctuate over time, with overall decline toward late 2024 and early 2025. Since dataset contains only approx 1.6 years, difficult to establish consistent yearly seasonality. Therefore, ARIMA models should be compared to assess whether PNML measurements provide additional predictive information beyond historical EMS call patterns.
+```
+
+Bivariate Associations
+```{r}
+p1 <- final |>
+  filter(!is.na(matched_area),
+         !is.na(target),
+         !is.na(objectid)) |>
+  distinct(objectid, .keep_all = TRUE) |> ggplot(mapping = aes(x = logpnml, y = factor(no.ems.calls))) +
+  geom_boxplot() +
+  facet_wrap(~target, scales = "free_x", ncol = 3) +
+  labs(x = "Weekly wastewater concentration (log)",
+       y = "Number of EMS calls",
+       title = "Weekly wastewater concentration vs EMS calls ") +
+  theme_minimal()
+
+#ggplot(data = final, mapping = aes(x = log1p(pnml), no.ems.calls)) +
+  #geom_point(alpha = 0.2) +
+  #geom_smooth(method = "loess", se = T) +
+  #labs(x = "Log-transformed wastewater concentration",
+       #y = "Number of EMS calls") +
+  #theme_minimal()
+
+
+
+p2 <- final |>
+  filter(!is.na(matched_area),
+         !is.na(target),
+         !is.na(objectid)) |>
+  select(opioid_date, logpnml, no.ems.calls, target) |>
+  pivot_longer(
+    cols = c(logpnml, no.ems.calls),
+    names_to = "variable",
+    values_to = "value"
+  ) |>
+  mutate(
+    panel = if_else(
+      variable == "no.ems.calls",
+      "Number of EMS Calls",
+      paste("Weekly Concentration (log):", target)
+    )
+  ) |>
+  select(opioid_date, panel, value) |>
+  distinct() |>
+  ggplot(aes(x = opioid_date, y = value, group = 1)) +
+  geom_line() +
+  geom_point(size = 1) +
+  facet_wrap(~panel, scales = "free_y", ncol = 1) +
+  scale_x_date(
+    date_breaks = "2 months",
+    date_labels = "%b %Y"
+  ) +
+  labs(x = "Week Start Date", y = NULL) +
+  theme_minimal()
+
+plot_data <- final |>
+  distinct(opioid_date, target, logpnml, no.ems.calls, matched_area) |>
+  filter(!is.na(target),
+         !is.na(matched_area),
+         is.finite(logpnml),
+         is.finite(no.ems.calls))
+
+cor_results <- plot_data |>
+  group_by(target) |>
+  filter(
+    n() >= 3,
+    n_distinct(logpnml) > 1,
+    n_distinct(no.ems.calls) > 1
+  ) |>
+  summarise(
+    complete.pairs = n(),
+    correlation = cor.test(
+      logpnml, no.ems.calls,
+      method = "spearman", exact = FALSE
+    )$estimate,
+    p.value = cor.test(
+      logpnml, no.ems.calls,
+      method = "spearman", exact = FALSE
+    )$p.value,
+    .groups = "drop"
+  ) |>
+  mutate(
+    label = paste0(
+      "rho = ", round(correlation, 2),
+      "\np-value = ", signif(p.value, 3),
+      "\nn = ", complete.pairs
+    )
+  )
+
+
+p3 <- ggplot(plot_data, aes(x = logpnml, y = no.ems.calls)) +
+  geom_point(alpha = 0.5) +
+  facet_wrap(~target, scales = "free_x") +
+  geom_text(
+    data = cor_results,
+    aes(x = Inf, y = Inf, label = label),
+    inherit.aes = FALSE,
+    hjust = 1.1,
+    vjust = 1.2,
+    size = 3
+  ) +
+  labs(
+    x = "Weekly Wastewater Concentration (log)",
+    y = "Weekly EMS Calls",
+    title = "EMS Calls by Wastewater Concentration"
+  ) +
+  theme_minimal()
+
+p4 <- plot_data |>
+  group_by(target) |>
+  arrange(opioid_date, .by_group = TRUE) |>
+  mutate(
+    lag0 = logpnml,
+    lag1 = lag(logpnml, 1),
+    lag2 = lag(logpnml, 2),
+    lag3 = lag(logpnml, 3),
+    lag4 = lag(logpnml, 4)
+  ) |>
+  pivot_longer(
+    cols = lag0:lag4,
+    names_to = "lag",
+    values_to = "concentration"
+  ) |>
+  group_by(target, lag) |>
+  filter(
+    n() >= 3,
+    n_distinct(concentration) > 1,
+    n_distinct(no.ems.calls) > 1
+  ) |>
+  summarise(
+    complete.pairs = n(),
+    correlation = cor.test(
+      concentration, no.ems.calls,
+      method = "spearman", exact = FALSE
+    )$estimate,
+    p.value = cor.test(
+      concentration, no.ems.calls,
+      method = "spearman", exact = FALSE
+    )$p.value,
+    .groups = "drop"
+  ) |>
+  ggplot(aes(x = lag, y = target, fill = correlation)) +
+  geom_tile() +
+  geom_text(aes(label = round(correlation, 2))) +
+  scale_fill_gradient2(
+    low = "red",
+    mid = "white",
+    high = "steelblue",
+    midpoint = 0,
+    limits = c(-1, 1)
+  ) +
+  labs(
+    x = "Wastewater Lag",
+    y = "Drug",
+    fill = "Correlation",
+    title = "Lagged Associations Between Wastewater and EMS Calls"
+  ) +
+  theme_minimal()
+
+
+p5 <- ggplot(data = subset(final, !is.na(matched_area)), aes(x = opioid_date, y = no.ems.calls,
+             color = matched_area,
+             group = matched_area)) +
+  geom_line() +
+  labs(
+    x = "Date",
+    y = "Weekly EMS Calls",
+    color = "Collection Area"
+  ) +
+  ylim(0, 20) +
+  scale_color_brewer(palette = "Set1") +
+  theme_minimal() 
+
+p6 <- final |>
+  filter(!is.na(matched_area),
+         !is.na(target),
+         !is.na(objectid)) |>
+  distinct(objectid, .keep_all = TRUE) |>
+  ggplot(aes(
+    x = opioid_date,
+    y = logpnml,
+    color = matched_area,
+    group = matched_area
+  )) +
+  geom_line(linewidth = 0.6, alpha = 0.8) +
+  facet_wrap(~target, scales = "free_y", ncol = 2) +
+  scale_color_brewer(palette = "Set1") +
+  scale_x_date(
+    date_breaks = "4 months",
+    date_labels = "%b %Y"
+  ) +
+  labs(
+    x = "Date",
+    y = "Average Log Wastewater Concentration",
+    color = "Collection Area"
+  ) +
+  theme_minimal() +
+  theme(
+    legend.position = "bottom",
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+
+ggplot(data = subset(final, !is.na(target)), 
+             mapping = aes(x = logpnml, y = factor(no.ems.calls))) +
+  geom_boxplot() +
+  facet_wrap(~target, scales = "free_x", ncol = 3) +
+  labs(x = "Weekly wastewater concentration (log)",
+       y = "Number of EMS calls",
+       title = "Weekly wastewater concentration vs EMS calls ") +
+  theme_minimal()
+
+
+ggsave(
+  "Bivariate Plots.pdf",
+  plot = c(p1, p2, p3, p4, p5, p6),
+  path = "/Users/emilyhan/Documents/Masters/Data4Good/kaggle/outputs/figures",
+  width = 14,
+  height = 12,
+  units = "in",
+  bg = "white"
+)
+
+```
+
+
