@@ -235,7 +235,7 @@ table(weekly_data$matched_area)
 sum(weekly_data$total_EMS_calls)
 sum(is.na(weekly_data$total_EMS_calls))
 ```
-The complete EMS dataset contains 7 areas over 83 weeks. Weeks without EMS calls are assigned a count of zero. Missing wastewater measurements are handled separately and aren't assigned zero.
+The complete EMS dataset contains 7 areas over 84 weeks. Weeks without EMS calls are assigned a count of zero. Missing wastewater measurements are handled separately and aren't assigned zero.
 
 ```{r}
 # Compare EMS totals by area before and after matching
@@ -249,6 +249,48 @@ aggregate(
   total_EMS_calls ~ matched_area,
   data = weekly_data,
   sum)
+```
+```{r}
+# ---- Check 1: calendar size ----
+length(all_weeks)
+nrow(weekly_data)
+range(all_weeks)
+table(diff(all_weeks))          # every gap should be 7 days
+
+# ---- Check 2: which weeks have no wastewater? ----
+ww_weeks <- sort(unique(as.Date(final$opioid_date)))
+length(ww_weeks)
+extra_weeks <- all_weeks[!(all_weeks %in% ww_weeks)]
+extra_weeks
+
+# EMS calls (Areas 1-7) falling in those weeks
+extra_data <- weekly_data[weekly_data$opioid_date %in% extra_weeks, ]
+aggregate(total_EMS_calls ~ opioid_date, data = extra_data, FUN = sum)
+sum(extra_data$total_EMS_calls)
+
+# recovered calls that landed in a non-wastewater week
+unassigned_area_calls[
+  !(unassigned_area_calls$opioid_date %in% ww_weeks),
+  c("PrimaryKey", "matched_area", "call_date", "opioid_date")
+]
+
+# ---- Check 3: total EMS calls inside vs outside the study period ----
+study_start <- as.Date("2024-06-03")
+study_end   <- as.Date("2025-12-29")
+
+in_period <- weekly_data$opioid_date >= study_start &
+  weekly_data$opioid_date <= study_end
+
+sum(weekly_data$total_EMS_calls)                 # all calls in weekly_data
+sum(weekly_data$total_EMS_calls[in_period])      # inside study period
+sum(weekly_data$total_EMS_calls[!in_period])     # outside study period
+
+# weeks outside the study period and their call counts
+aggregate(
+  total_EMS_calls ~ opioid_date,
+  data = weekly_data[!in_period, ],
+  FUN = sum
+)
 ```
 
 ## Task 3 (ems)
@@ -280,7 +322,7 @@ for (area in paste("Area", 1:7)) {
 
 par(mfrow = c(1, 1))
 ```
-Areas 1–3 have more frequent EMS calls. Areas 4–5 have very sparse counts, which may make time-series modeling difficult. Area 2 appears to have the clearest downward trend. Annual seasonality cannot be confidently identified from only 83 weeks.
+Areas 1–3 have more frequent EMS calls. Areas 4–5 have very sparse counts, which may make time-series modeling difficult. Area 2 appears to have the clearest downward trend. Annual seasonality cannot be confidently identified from only 84 weeks.
 
 ```{r}
 # stationarity per area
@@ -314,7 +356,7 @@ for (area in areas) {
 
 stationarity_results
 ```
-EMS: The stationarity results for weekly EMS calls differ by area. Areas 4, 5 and 7 look stationary (ADF rejects a unit root, KPSS doesn't reject stationarity), while Area 1 is clearly nonstationary (ADF p = 0.36, KPSS p = 0.015). Area 2 gives conflicting results (both tests reject), which likely points to a deterministic trend, since adf.test allows a trend term but the level-KPSS used here does not, so detrending is probably more appropriate than differencing. Area 3 is borderline and Area 6 is inconclusive. The stationary calls for Areas 4 and 5 should be taken lightly, because those series are mostly zeros and ADF rejects easily on near-constant data. Overall, stationarity can't be assumed across areas and should be handled per area.
+EMS: The stationarity results for weekly EMS calls differ by area. Areas 4, 5 and 7 look stationary (ADF rejects a unit root, KPSS doesn't reject stationarity), while Area 1 is clearly nonstationary (ADF p = 0.325, KPSS p = 0.018). Area 2 gives conflicting results (both tests reject), which likely points to a deterministic trend, since adf.test allows a trend term but the level-KPSS used here does not, so detrending is probably more appropriate than differencing. Area 3 is borderline and Area 6 is inconclusive. The stationary calls for Areas 4 and 5 should be taken lightly, because those series are mostly zeros and ADF rejects easily on near-constant data. Overall, stationarity can't be assumed across areas and should be handled per area.
 
 ## Task 4 (ems)
 ```{r}
@@ -665,8 +707,8 @@ for (area in areas) {
 
     # Apply the same filter to both series
     if (fit$order > 0) {
-      drug_filtered <- stats::filter(x, filter = -fit$ar, sides = 1)
-      ems_filtered <- stats::filter(y, filter = -fit$ar, sides = 1)
+      drug_filtered <- stats::filter(x, filter = c(1, -fit$ar), sides = 1)
+      ems_filtered  <- stats::filter(y, filter = c(1, -fit$ar), sides = 1)
     } else {
       drug_filtered <- x
       ems_filtered <- y
@@ -722,40 +764,247 @@ dim(task5_lags)
 ```
 The prewhitening analysis produced results for 27 of the 35 area-drug combinations; the remaining combinations had insufficient consecutive observations. Most strongest correlations were relatively weak. The largest were observed for Area 1 noroxycodone (0.42 at lag 1) and Area 6 fentanyl (-0.41 at lag 3). These are preliminary candidate lag relationships, not necessarily statistically significant.
 
+# Task 6
 ```{r}
-combos <- unique(task5_lags[, c("Area", "Drug")])
+task6_results <- data.frame()
+task6_candidates <- data.frame()
 
-heatmap_matrix <- matrix(
-  NA_real_,
-  nrow = nrow(combos),
-  ncol = 5
-)
+for (area in areas) {
+  for (drug in targets) {
 
-rownames(heatmap_matrix) <- paste(combos$Area, combos$Drug)
-colnames(heatmap_matrix) <- 0:4
+    area_data <- task5_data[
+      task5_data$matched_area == area &
+        task5_data$target == drug, ]
+    area_data <- area_data[order(area_data$opioid_date), ]
 
-for (i in 1:nrow(task5_lags)) {
-  r <- which(combos$Area == task5_lags$Area[i] &
-             combos$Drug == task5_lags$Drug[i])
+    # Longest consecutive run of observed wastewater (same rule as Task 5)
+    observed <- !is.na(area_data$pnml)
+    runs <- rle(observed)
+    ends <- cumsum(runs$lengths)
+    starts <- ends - runs$lengths + 1
+    valid <- which(runs$values)
+    if (length(valid) == 0) next
+    best <- valid[which.max(runs$lengths[valid])]
 
-  heatmap_matrix[r, as.character(task5_lags$Lag[i])] <-
-    task5_lags$Correlation[i]
+    x <- log1p(area_data$pnml[starts[best]:ends[best]])
+    y <- area_data$total_EMS_calls[starts[best]:ends[best]]
+
+    # sd(y) == 0 would make the correlation NaN
+    if (length(x) < 20 || sd(x) == 0 || sd(y) == 0) next
+
+    # Direct correlation, no prewhitening.
+    # ccf(y, x) at lag k = cor(EMS[t + k], wastewater[t]),
+    # so positive lag means wastewater leads EMS.
+    result <- ccf(y, x, lag.max = 4, plot = FALSE)
+    lags <- as.numeric(result$lag)
+    correlations <- as.numeric(result$acf)
+    selected <- which(lags >= 0 & lags <= 4)
+
+    # approximate 95% band for no correlation
+    bound <- 2 / sqrt(length(x))
+
+    task6_results <- rbind(
+      task6_results,
+      data.frame(
+        Area = area,
+        Drug = drug,
+        Observations = length(x),
+        Lag = lags[selected],
+        Correlation = correlations[selected],
+        Bound = bound,
+        Outside_band = abs(correlations[selected]) > bound
+      )
+    )
+
+    strongest <- selected[which.max(abs(correlations[selected]))]
+
+    task6_candidates <- rbind(
+      task6_candidates,
+      data.frame(
+        Area = area,
+        Drug = drug,
+        Observations = length(x),
+        Best_lag = lags[strongest],
+        Correlation = correlations[strongest],
+        Bound = bound,
+        Outside_band = abs(correlations[strongest]) > bound
+      )
+    )
+  }
 }
 
-heatmap(
-  heatmap_matrix,
-  Rowv = NA,
-  Colv = NA,
-  scale = "none",
-  main = "Prewhitened Lagged Correlations"
-)
+task6_candidates
+dim(task6_results)
 ```
-The heatmap shows the strength of the relationship between wastewater drug levels and EMS calls across different areas and time lags (0–4 weeks). Darker colors indicate stronger relationships, while lighter colors indicate weaker ones. Area 1 noroxycodone showed a particularly strong relationship at a one-week lag, while several drugs in Area 7 also showed relatively strong associations. Overall, the results suggest that some wastewater measurements may be useful for identifying changes in EMS activity, although these correlations do not establish causation.
 
+Comparison
+```{r}
+make_heat <- function(lag_df, title) {
+  combos <- unique(lag_df[, c("Area", "Drug")])
+  m <- matrix(NA_real_, nrow = nrow(combos), ncol = 5)
+  rownames(m) <- paste(combos$Area, combos$Drug)
+  colnames(m) <- 0:4
 
+  for (i in 1:nrow(lag_df)) {
+    r <- which(combos$Area == lag_df$Area[i] & combos$Drug == lag_df$Drug[i])
+    m[r, as.character(lag_df$Lag[i])] <- lag_df$Correlation[i]
+  }
 
+  m <- pmax(pmin(m, 0.5), -0.5)   # shared scale, clips values beyond +/-0.5
 
+  heatmap(
+    m, Rowv = NA, Colv = NA, scale = "none",
+    col = colorRampPalette(c("lightyellow", "orange", "red"))(50),
+    breaks = seq(-0.5, 0.5, length.out = 51),
+    cexRow = 0.7, cexCol = 1.2,
+    margins = c(4, 14), main = title
+  )
+}
 
+make_heat(task5_lags, "Prewhitened Lagged Correlations")
+make_heat(task6_results, "Direct Lagged Correlations")
+```
+Most cells are orange or light red-orange, meaning weak correlations, and neither map should have a vertical stripe of the same color at one lag. So there is no consistent wastewater-to-EMS lag.
 
+Area 1 noroxycodone, lag 1: the reddest cell in both maps (0.42 direct, 0.53 prewhitened, clipped to 0.5 on the scale). It is the strongest positive result, but it is based on only 24 weeks.
+Area 7 oxycodone, lag 4: a moderate red-orange cell (0.25) in both maps. It is only just outside the noise band.
+Area 6 fentanyl, lag 3: the palest yellow cell in both maps (-0.42 direct, -0.36 prewhitened). It is the most stable result, but negative, so it is not an early-warning signal.
+Area 2 oxycodone: pale across lags in the direct map, but mostly back to orange after prewhitening. That points to a shared downward trend, not a lag.
 
+Figure above shows lagged correlations between wastewater biomarkers and EMS calls at lags 0–4 weeks, direct and prewhitened, on a common scale (pale yellow = negative, orange = zero, red = positive). Most correlations are weak and no lag stands out consistently across areas or biomarkers. Area 1 noroxycodone (lag 1) and Area 7 oxycodone (lag 4) are positive in both methods, but rest on a short series or sit near the noise band. Area 6 fentanyl (lag 3) is negative in both. The negative Area 2 oxycodone correlation in the direct analysis largely disappears after prewhitening, suggesting a shared trend rather than a lead-lag relationship.
+
+# Task 7
+
+```{r}
+set.seed(2560)
+
+n <- 50          # weeks in each fake series
+nsim <- 500      # number of fake datasets
+true_lag <- 2
+
+# Helper: which lag (0-4) has the biggest correlation?
+best_lag <- function(x, y) {
+  r <- ccf(y, x, lag.max = 4, plot = FALSE)
+  lags <- as.numeric(r$lag)
+  cors <- as.numeric(r$acf)
+  keep <- lags >= 0
+  lags[keep][which.max(abs(cors[keep]))]
+}
+
+task7_results <- data.frame()
+
+for (phi in c(0.8, 0.3)) {                 # persistence of wastewater
+  for (beta in c(0, 0.2, 0.4)) {           # 0 = no real relationship
+
+    direct_picks <- numeric(nsim)
+    prewhite_picks <- numeric(nsim)
+
+    for (i in 1:nsim) {
+      # 1. fake wastewater (2 extra weeks at the start)
+      w <- as.numeric(scale(arima.sim(list(ar = phi), n = n + true_lag)))
+      x <- w[(true_lag + 1):(n + true_lag)]   # wastewater we "observe"
+
+      # 2. fake EMS: this week's calls depend on wastewater 2 weeks earlier
+      y <- rpois(n, lambda = 3 * exp(beta * w[1:n]))
+
+      # 3a. direct method (like Task 6)
+      direct_picks[i] <- best_lag(x, y)
+
+      # 3b. prewhitened method (like Task 5)
+      fit <- ar(x, aic = TRUE)
+      if (fit$order > 0) {
+        xf <- stats::filter(x, filter = c(1, -fit$ar), sides = 1)
+        yf <- stats::filter(y, filter = c(1, -fit$ar), sides = 1)
+        keep <- complete.cases(xf, yf)
+        prewhite_picks[i] <- best_lag(as.numeric(xf[keep]), as.numeric(yf[keep]))
+      } else {
+        prewhite_picks[i] <- best_lag(x, y)
+      }
+    }
+
+    # 4. how often did each method pick lag 2?
+    task7_results <- rbind(
+      task7_results,
+      data.frame(
+        Phi = phi,
+        Beta = beta,
+        Direct_found_lag2 = mean(direct_picks == true_lag),
+        Prewhite_found_lag2 = mean(prewhite_picks == true_lag)
+      )
+    )
+  }
+}
+
+task7_results
+```
+To check that our methods can recover a known lag, we simulated wastewater as an AR(1) series (n = 50 weeks) with EMS counts generated from Poisson draws depending on wastewater two weeks earlier, and recorded how often each method picked lag 2 (500 simulations per setting). With no relationship, both methods picked lag 2 at about the chance rate of 20% (17-23%). With a weak effect, recovery was 46-54% for persistent wastewater (phi = 0.8) and 72-76% for less persistent wastewater (phi = 0.3); with a moderate effect it was 82-89% and 98-99%. The direct and prewhitened methods performed similarly. These results mean the approach can identify a true lag when the signal is moderate, but that with weak signals and short, persistent series a single best lag is unreliable. Our real-data lags should therefore be treated as exploratory, and lags that appear under both methods carry more weight.
+
+```{r}
+# ---- Task 8: candidate lags ----
+comparison <- merge(
+  task5_results[, c("Area", "Drug", "Observations", "AR_order",
+                    "Best_lag", "Correlation")],
+  task6_candidates[, c("Area", "Drug", "Best_lag", "Correlation")],
+  by = c("Area", "Drug"),
+  suffixes = c("_T5", "_T6")
+)
+
+# rough noise bands and checks
+comparison$Bound_T5 <- 2 / sqrt(comparison$Observations - comparison$AR_order)
+comparison$Bound_T6 <- 2 / sqrt(comparison$Observations)
+comparison$Same_lag <- comparison$Best_lag_T5 == comparison$Best_lag_T6
+comparison$T5_outside <- abs(comparison$Correlation_T5) > comparison$Bound_T5
+comparison$T6_outside <- abs(comparison$Correlation_T6) > comparison$Bound_T6
+
+comparison$Direction <- ifelse(
+  comparison$Correlation_T5 > 0 & comparison$Correlation_T6 > 0, "positive",
+  ifelse(comparison$Correlation_T5 < 0 & comparison$Correlation_T6 < 0,
+         "negative", "mixed"))
+
+# evidence rating
+comparison$Evidence <- "None"
+
+one_outside <- comparison$Same_lag &
+  (comparison$T5_outside | comparison$T6_outside)
+comparison$Evidence[one_outside] <- "Tentative"
+
+both_outside <- comparison$Same_lag &
+  comparison$T5_outside & comparison$T6_outside
+comparison$Evidence[both_outside & comparison$Direction == "positive"] <- "Candidate"
+comparison$Evidence[both_outside & comparison$Direction == "negative"] <- "Negative"
+
+# one-line reason for each rating
+comparison$Reason <- ""
+comparison$Reason[comparison$Evidence == "Candidate"] <-
+  "Same lag in both methods, outside noise band in both, positive"
+comparison$Reason[comparison$Evidence == "Negative"] <-
+  "Same lag and outside band in both, but negative (not early-warning direction)"
+comparison$Reason[comparison$Evidence == "Tentative"] <-
+  "Same lag in both methods, but outside noise band in only one"
+
+task8_candidates <- comparison[
+  comparison$Evidence != "None",
+  c("Drug", "Area", "Observations", "Best_lag_T5", "Correlation_T5",
+    "Correlation_T6", "Evidence", "Reason")
+]
+task8_candidates <- task8_candidates[
+  order(task8_candidates$Drug, task8_candidates$Area), ]
+
+options(width = 200)
+print(task8_candidates, digits = 2, row.names = FALSE)
+
+# how many area-drug pairs got each rating, by drug
+table(comparison$Drug, comparison$Evidence)
+```
+Candidate lags were selected using three criteria: the same best lag in the direct and prewhitened analyses, a correlation outside the approximate noise band in both, and a positive sign. Two combinations met all three (Area 1 noroxycodone, lag 1; Area 7 oxycodone, lag 4) and one met the first two but was negative (Area 6 fentanyl, lag 3). Given the number of tests and the simulation results, we treat these as exploratory and pass the full 0-4 week range to the modeling stage.
+
+We looked for a consistent delay between wastewater drug levels and EMS calls, checking delays of 0 to 4 weeks in each area. We didn't find one. The patterns were weak and different from area to area.
+
+Only two combinations looked promising in both of our methods: noroxycodone in Area 1 (EMS rises about 1 week after wastewater) and oxycodone in Area 7 (about 4 weeks after). Neither is solid. The Area 1 result is based on only 24 weeks of data, and the Area 7 result only barely beats what random noise would produce.
+
+Fentanyl in Area 6 showed a steady pattern at 3 weeks, but in the wrong direction: when fentanyl in wastewater went up, EMS calls tended to go down. That isn't an early warning signal, so don't treat it as one.
+
+We also tested our method on fake data where we knew the true delay. When the real relationship is weak, the method picks the right delay only about half the time. So we can't trust a single "best lag" for each drug.
+
+Recommendation is don't lock in one lag per drug. Build wastewater variables for all of lags 0, 1, 2, 3 and 4 weeks, within each area and using only past weeks, and let the models decide which ones help.
 
