@@ -1,0 +1,188 @@
+---
+title: "Lagged Wastewater Variables for Modeling"
+author: "Chisunta Chikwamu"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(here)
+
+final <- read.csv(here("data", "processed", "final merged dataset.csv"))
+
+# same cleaning as lag_ts.Rmd 
+final$matched_area <- trimws(final$matched_area)
+final$target       <- tolower(trimws(final$target))
+
+areas <- paste("Area", 1:7)
+drugs <- c("codeine", "fentanyl", "norfentanyl", "noroxycodone", "oxycodone")
+lags  <- 0:4
+```
+
+## Purpose
+
+Kaya recommended not locking in one lag per drug. Instead we build wastewater
+variables at lags 0, 1, 2, 3 and 4 weeks for each drug, inside each area, using
+only past weeks. This file builds those variables and saves one table for the
+ARIMA/ARIMAX (Emily) and count models for my later analysis.
+
+* One row = one area + one week (Areas 1–7, every week in the study, no gaps)
+* Outcome: `total_EMS_calls` (unique calls, true zeros, same as `lag_ts.Rmd`)
+* Predictors: `log1p(pnml)` for 5 drugs, at lags 0–4
+
+## 1. Weekly EMS calls (same steps as Kaya's `lag_ts.Rmd`)
+
+```{r ems}
+monday <- function(d) d - (as.POSIXlt(d)$wday + 6) %% 7
+
+# calls with an area and a week
+ems <- unique(final[!is.na(final$PrimaryKey) & !is.na(final$matched_area) &
+                    !is.na(final$opioid_date),
+                    c("PrimaryKey", "matched_area", "opioid_date")])
+ems$opioid_date <- as.Date(ems$opioid_date)
+
+# calls with an area but no week: recover the week from the call date
+calls_all <- unique(final[!is.na(final$PrimaryKey),
+                          c("PrimaryKey", "matched_area", "week_start_date",
+                            "OccurrenceDatetime")])
+recovered <- calls_all[!is.na(calls_all$matched_area) &
+                       is.na(calls_all$week_start_date) &
+                       calls_all$matched_area %in% areas, ]
+recovered <- recovered[!duplicated(recovered$PrimaryKey), ]
+recovered$opioid_date <- monday(as.Date(recovered$OccurrenceDatetime))
+
+both <- rbind(ems[, c("PrimaryKey", "matched_area", "opioid_date")],
+              recovered[, c("PrimaryKey", "matched_area", "opioid_date")])
+both <- both[!duplicated(both$PrimaryKey), ]
+
+weekly_ems <- aggregate(PrimaryKey ~ matched_area + opioid_date,
+                        data = both, FUN = length)
+names(weekly_ems)[3] <- "total_EMS_calls"
+
+# complete calendar: every area x every week, no gaps
+all_weeks <- sort(unique(c(as.Date(final$opioid_date[!is.na(final$opioid_date)]),
+                           recovered$opioid_date)))
+calendar  <- expand.grid(matched_area = areas, opioid_date = all_weeks,
+                         stringsAsFactors = FALSE)
+
+model_data <- merge(calendar, weekly_ems, all.x = TRUE)
+model_data$total_EMS_calls[is.na(model_data$total_EMS_calls)] <- 0
+model_data <- model_data[order(model_data$matched_area, model_data$opioid_date), ]
+
+cat("Areas x weeks:", length(areas), "x", length(all_weeks), "=", nrow(model_data), "\n")
+table(diff(all_weeks))            # every gap should be 7 days
+tapply(model_data$total_EMS_calls, model_data$matched_area, sum)
+```
+
+## 2. Weekly drug levels (same steps as `lag_ts.Rmd`)
+
+```{r drugs}
+bio <- unique(final[!is.na(final$matched_area) & !is.na(final$opioid_date) &
+                    !is.na(final$target) & final$target %in% drugs,
+                    c("matched_area", "opioid_date", "target", "pnml")])
+bio$opioid_date <- as.Date(bio$opioid_date)
+bio$pnml        <- as.numeric(bio$pnml)
+
+# average duplicate measurements in the same area-week
+weekly_bio <- aggregate(pnml ~ matched_area + opioid_date + target,
+                        data = bio, FUN = mean)
+weekly_bio$log_pnml <- log1p(weekly_bio$pnml)
+
+# wide: one column per drug
+wide <- reshape(weekly_bio[, c("matched_area", "opioid_date", "target", "log_pnml")],
+                idvar = c("matched_area", "opioid_date"), timevar = "target",
+                direction = "wide")
+names(wide) <- sub("^log_pnml\\.", "", names(wide))
+
+model_data <- merge(model_data, wide, by = c("matched_area", "opioid_date"), all.x = TRUE)
+model_data <- model_data[order(model_data$matched_area, model_data$opioid_date), ]
+```
+
+## 3. Fill gaps using only the past
+
+ARIMAX cannot use weeks with a missing predictor. We fill a missing week with the **last observed value in the same area** (carry forward). This only uses past weeks. We do **not** interpolate, because interpolation uses the next observed week, which is future information.
+
+The `_obs` columns show whether the value was measured (1) or filled (0).
+
+```{r fill}
+carry_forward <- function(x) {
+  for (i in seq_along(x)[-1]) if (is.na(x[i])) x[i] <- x[i - 1]
+  x
+}
+
+for (d in drugs) {
+  model_data[[paste0(d, "_obs")]] <- as.integer(!is.na(model_data[[d]]))
+  model_data[[d]] <- ave(model_data[[d]], model_data$matched_area, FUN = carry_forward)
+}
+
+# how much was filled, per drug and area (%)
+round(100 * (1 - sapply(drugs, function(d)
+  tapply(model_data[[paste0(d, "_obs")]], model_data$matched_area, mean))), 1)
+```
+
+## 4. Build lags 0–4 inside each area
+
+`fentanyl_lag2` in week t is the fentanyl level from week t − 2 in the **same area**.
+Lags are made inside each area, so a lag never reaches into another area.
+The first k weeks of each area have no lag-k value (NA).
+
+```{r lags}
+lag_vec <- function(x, k) if (k == 0) x else c(rep(NA, k), head(x, -k))
+
+for (d in drugs) for (k in lags) {
+  model_data[[paste0(d, "_lag", k)]] <- ave(model_data[[d]], model_data$matched_area,
+                                            FUN = function(x) lag_vec(x, k))
+}
+model_data[drugs] <- NULL   # keep only the lag columns
+
+# time helpers for modeling
+model_data$week_index <- ave(seq_len(nrow(model_data)), model_data$matched_area,
+                             FUN = seq_along)
+model_data$summer     <- as.integer(format(model_data$opioid_date, "%m") %in%
+                                    c("06", "07", "08", "09"))
+```
+
+## 5. Checks
+
+```{r checks}
+# 1. no future values: lag1 this week = lag0 last week, inside each area
+ok <- sapply(split(model_data, model_data$matched_area), function(a) {
+  all(sapply(drugs, function(d) {
+    l0 <- a[[paste0(d, "_lag0")]]; l1 <- a[[paste0(d, "_lag1")]]
+    isTRUE(all.equal(l1[-1], l0[-nrow(a)]))
+  }))
+})
+ok
+
+# 2. one row per area-week
+any(duplicated(model_data[, c("matched_area", "opioid_date")]))
+
+# 3. missing values left in each lag column (mostly first weeks + drugs
+#    never measured early in an area)
+na_tab <- sapply(drugs, function(d) sapply(lags, function(k)
+  sum(is.na(model_data[[paste0(d, "_lag", k)]]))))
+rownames(na_tab) <- paste0("lag", lags)
+na_tab
+
+str(model_data)
+```
+
+## 6. To be passed to Emily
+
+```{r save}
+out_file <- here("data", "processed", "model_data_lagged.csv")
+write.csv(model_data, out_file, row.names = FALSE)
+saveRDS(model_data, here("data", "processed", "model_data_lagged.rds"))
+cat("Saved:", out_file, "\n")
+```
+
+**How to use it:**
+
+```r
+model_data <- readRDS(here::here("data", "processed", "model_data_lagged.rds"))
+a1 <- subset(model_data, matched_area == "Area 1")
+y  <- a1$total_EMS_calls
+x  <- as.matrix(a1[, c("noroxycodone_lag1")])   # pick lag columns as xreg
+keep <- complete.cases(x)                        # drop the first weeks with NA lags
+fit <- forecast::Arima(y[keep], order = c(1, 1, 0), xreg = x[keep, , drop = FALSE])
+```
