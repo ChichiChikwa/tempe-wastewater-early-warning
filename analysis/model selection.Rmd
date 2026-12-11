@@ -14,6 +14,7 @@ library(tidyverse)
 library(patchwork)
 library(corrplot)
 library(car)
+library(here)
 ```
 
 ```{r}
@@ -790,3 +791,66 @@ knitr::kable(coefficient_results, digits = 4)
 * For Area 5, a one unit increase in log-transformed fentanyl concentration three weeks earlier is associated with an increase of 0.17 EMS calls in the current week, accounting for temporal dependence (*p* = 0 < 0.05).
 * For Area 6, a one unit increase in log-transformed fentanyl concentration three weeks earlier is associated with a decrease of 0.66 EMS calls in the current week, accounting for temporal dependence (*p* = 0.003 < 0.05).
 * For Area 7, a one unit increase in log-transformed norfentanyl concentration four weeks earlier is associated with an increase of 0.41 EMS calls in the current week, accounting for temporal dependence (*p* = 0 < 0.05).
+
+## For Chi Chi
+```{r}
+saveRDS(
+  list(
+    common_train = common_train, # use this to fit the models, it's the training dataset
+    test = test, # test dataset
+    arima_models = arima_models, # base arima models
+    arimax_models = arimax_models, # arimax models with one predictor
+    best_single_predictors = best_single_predictors, # best predictors for each area
+    multiple_models = multiple_models, # arimax models with multiple predictors
+    selected_predictors = selected_predictors,
+    final_models = final_models, # tells you the best models for each area
+    final_selection = final_selection # compares each model and gives best model
+  ),
+  file = "arima_arimax_results.rds"
+)
+# can load this with results <- readRDS("arima_arimax_results.rds")
+
+model_specifications <- data.frame(
+  Area = areas,
+
+  Baseline_Order = sapply(areas, function(area) {
+    paste(arimaorder(arima_models[[area]]),
+          collapse = ",")
+  }),
+
+  Single_Predictor = sapply(areas, function(area) {
+    best_single_predictors[[area]]
+  }),
+
+  Single_Order = sapply(areas, function(area) {
+    predictor <- best_single_predictors[[area]]
+    paste(arimaorder(arimax_models[[area]][[predictor]]),
+          collapse = ",")
+  }),
+
+  Multiple_Predictors = sapply(areas, function(area) {
+    paste(selected_predictors[[area]], collapse = ", ")
+  }),
+
+  Multiple_Order = sapply(areas, function(area) {
+    paste(arimaorder(multiple_models[[area]]),
+          collapse = ",")
+  })
+)
+
+# tells you the specifics of each "best" model so you can refit them
+knitr::kable(model_specifications)
+
+# Area: area
+# Baseline_Order: arima(p = , d = , q = )
+# Single_Predictors: drug used to build ARIMAX model with one predictor
+# Single_Order: p, d, q for ARIMAX model w/one predictor
+# Multiple_Predictors: all drugs used to build ARIMAX model for each area
+# Multiple_Order: p, d, q for ARIMAX model w/multiple predictors
+
+write.csv(
+  model_specifications,
+  "model_specifications.csv",
+  row.names = FALSE
+)
+```

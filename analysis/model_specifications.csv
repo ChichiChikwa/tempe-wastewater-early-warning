@@ -1,0 +1,8 @@
+"Area","Baseline_Order","Single_Predictor","Single_Order","Multiple_Predictors","Multiple_Order"
+"Area 1","1,0,1","codeine_lag4","1,0,1","codeine_lag4","1,0,1"
+"Area 2","0,0,4","fentanyl_lag3","0,0,0","fentanyl_lag3, norfentanyl_lag1, oxycodone_lag2","0,0,0"
+"Area 3","0,0,2","norfentanyl_lag2","0,0,2","oxycodone_lag4, norfentanyl_lag2, noroxycodone_lag4","0,0,2"
+"Area 4","0,0,0","norfentanyl_lag3","0,0,0","noroxycodone_lag3, fentanyl_lag2, oxycodone_lag3","0,0,0"
+"Area 5","0,0,0","fentanyl_lag3","1,0,3","fentanyl_lag3, oxycodone_lag1","1,0,3"
+"Area 6","1,0,0","fentanyl_lag3","1,0,0","fentanyl_lag3, noroxycodone_lag1, codeine_lag1, oxycodone_lag4","0,0,1"
+"Area 7","0,0,0","norfentanyl_lag4","0,0,2","norfentanyl_lag4, oxycodone_lag4, codeine_lag4","0,0,0"
