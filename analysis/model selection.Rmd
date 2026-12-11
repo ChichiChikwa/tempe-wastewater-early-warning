@@ -7,4 +7,786 @@ output: pdf_document
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE)
+library(tseries)
+#install.packages("forecast")
+library(forecast)
+library(tidyverse)
+library(patchwork)
+library(corrplot)
+library(car)
 ```
+
+```{r}
+final <- read.csv(here("data", "processed", "final merged dataset.csv"))
+
+# same cleaning as lag_ts.Rmd 
+final$matched_area <- trimws(final$matched_area)
+final$target       <- tolower(trimws(final$target))
+
+areas <- paste("Area", 1:7)
+drugs <- c("codeine", "fentanyl", "norfentanyl", "noroxycodone", "oxycodone")
+lags  <- 0:4
+
+model_data <- read.csv(here("data", "processed", "model_data_lagged.csv"))
+model_data <- model_data |>
+  mutate(opioid_date = as.Date(opioid_date)) |>
+  arrange(matched_area, opioid_date)
+```
+## Task 1: Train/Test Split & Forecast Horizon
+
+Forecast horizon is how far into the future we want to predict. 
+```{r}
+n_distinct(model_data$opioid_date, na.rm = TRUE)
+# we have 84 weeks worth of data
+
+all_weeks <- seq(
+  min(model_data$opioid_date, na.rm = TRUE),
+  max(model_data$opioid_date, na.rm = TRUE),
+  by = "week")
+
+length(all_weeks)
+
+missing_week <- tibble(date = all_weeks) |>
+  anti_join(final, by = "date")
+missing_week
+
+final |>
+  summarise(
+    total_weeks = n_distinct(date, na.rm = TRUE),
+    ems_weeks = n_distinct(date[!is.na(PrimaryKey)], na.rm = TRUE),
+    wastewater_weeks = n_distinct(date[is.finite(pnml)], na.rm = TRUE)
+  )
+# we have 84 total weeks, but 2 weeks with EMS calls but no valid wastewater concentration
+ems_weeks <- final |>
+  filter(!is.na(PrimaryKey), !is.na(date)) |>
+  distinct(date)
+
+wastewater_weeks <- final |>
+  filter(is.finite(pnml), !is.na(date)) |>
+  distinct(date)
+
+# gives us the missing weeks from wastewater data
+anti_join(ems_weeks, wastewater_weeks, by = "date")
+
+# range of weeks for EMS calls
+range(ems_weeks$date)
+# range of weeks for wastewater data
+range(wastewater_weeks$date)
+
+
+# our common study period is 06/03/24 - 12/29/25 because this is the consecutive period with all the data. This corresponds to our wastewater monitoring period as there are two missing weeks for wastewater collection so we can't use the EMS calls period. This gives us 83 consecutive calendar weeks
+
+model_data <- model_data |>
+  filter(opioid_date >= as.Date("2024-06-03"))
+```
+
+```{r}
+# splitting the data to train and test: retaining 12 weeks for our test dataset for an approximate 85/15 train/test split
+
+train <- model_data |>
+  filter(opioid_date < as.Date("2025-10-13"))
+
+test <- model_data |>
+  filter(opioid_date >= as.Date("2025-10-13"))
+```
+
+```{r}
+# establishing a common training period for each area excluding any missing data 
+predictors <- grep("_lag[0-4]$",
+                   names(area_data),
+                   value = TRUE)
+length(predictors)
+colSums(is.na(area_data[, predictors]))
+
+common_train <- list()
+
+for (area in areas) {
+
+  area_data <- train[train$matched_area == area, ]
+
+  area_data <- area_data[
+    order(area_data$opioid_date), ]
+
+  complete <- complete.cases(area_data[, predictors]) 
+  # only using complete data
+
+  start <- which(complete)[1]
+# if any missing is not in the first few weeks, stop the loop
+  if (is.na(start)) {
+    stop(paste("No complete weeks in", area))
+  }
+
+  area_common <- area_data[start:nrow(area_data), ]
+
+  if (anyNA(area_common[, predictors])) {
+    stop(paste("Remaining missing values in", area))
+  }
+
+  common_train[[area]] <- area_common
+}
+# amount of training weeks in each row 
+sapply(common_train, nrow)
+# start date for each area
+lapply(common_train, function(x) min(x$opioid_date))
+```
+
+## Fit baseline ARIMA models per area w/o wastewater predictors
+```{r}
+# need to figure out ARIMA(p, d, q)
+# ACF/PCF plots for only train dataset
+par(mfrow = c(3, 2), mar = c(4, 4, 3, 1))
+
+for (area in areas) {
+
+  area_data <- common_train[[area]]
+
+  x <- area_data$total_EMS_calls
+
+  acf(x, lag.max = 20, main = paste("ACF", area))
+  pacf(x, lag.max = 20, main = paste("PACF", area))
+}
+
+par(mfrow = c(1, 1))
+# plots for areas 1, 3, 4, 5, 6, and 7 show stationarity, d=0 
+# area 2 shows stronger positive autocorrelation than area 1,
+# significant autocorrelation at early lags 
+#positive autocorrelation persists across lags with decreasing magnitude
+# more persistent temporal dependence for area 2
+
+
+# stationary tests
+
+stationarity <- data.frame()
+
+for (area in areas) {
+
+  x <- common_train[[area]]$total_EMS_calls
+
+  stationarity <- rbind(
+    stationarity,
+    data.frame(
+      Area = area,
+      Observations = length(x),
+      ADF_p = adf.test(x)$p.value,
+      # insufficient evidence against unit root -shocks to a time series than have a permanent effect over time, one cause of nonstationarity, series doesn't return toward a fixed mean
+      KPSS_p = kpss.test(x)$p.value,
+      # insufficient evidence against stationarity
+      d_KPSS = ndiffs(x, test = "kpss"),
+      # no differencing recommended
+# differencing means substracting previous observations from current observations to remove types of nonstationarity
+      d_ADF = ndiffs(x, test = "adf")
+# no differencing recommended
+    )
+  )
+}
+
+knitr::kable(stationarity, digits = 4)
+# area 1 and 2, examining original and differenced series
+par(mfrow = c(2, 4))
+
+for (area in c("Area 1", "Area 2")) {
+
+  y <- common_train[[area]]$total_EMS_calls
+
+  plot(ts(y),
+       main = paste(area, "Original"))
+
+  acf(y,
+      main = paste(area, "Original ACF"))
+
+  plot(ts(diff(y)),
+       main = paste(area, "Differenced"))
+
+  acf(diff(y),
+      main = paste(area, "Differenced ACF"))
+}
+
+par(mfrow = c(1, 1))
+# area 1 original: EMS calls decrease during first 40-50 weeks before increasing
+# area 1: relatively weak positive autocorrelation, no strong visual evidence of unit root
+# area 2 original series: EMS calls generally higher in the first 20-25 weeks and decrease
+# area 2: greater variability during earlier weeks 
+# area 2: but autocorrelation not close to 1 -change in mean rather than a unit root, which doesn't require differencing
+# area 1 & 2: substantial negative autocorrelation at lag 1 after differencing, potential sign of overdifferencing
+# d = 0
+
+
+# finding p and q, auto.arima() selects candidate model with lowest AIC, looping across all areas
+arima_models <- list()
+
+for (area in areas) {
+
+  area_data <- common_train[[area]]
+  x <- area_data$total_EMS_calls
+
+  arima_models[[area]] <- auto.arima(
+    x,
+    d = 0,
+    seasonal = FALSE, # exclude seasonal ARIMA components
+    stepwise = FALSE, # conducts more exhaustive search over candidate models
+    approximation = FALSE # uses non-approximate likelhiood calculations for model selection
+  )
+}
+arima_models # gives best arima models for each area
+
+# residual critera:
+# residual time series plot: residuals fluctuate randomly around zero, no obvious trends or repeating patterns
+# residual ACF plot: all autocorrelations fall within blue CI bounds without systematic pattern
+# residual histogram: roughly normal, not obviously skewed
+# Ljung-Box test: no residual autocorrelation through tested lag 10 bc insiginificant p-value
+
+diagnostics <- data.frame()
+
+for (area in areas) {
+
+  fit <- arima_models[[area]]
+
+  lb <- checkresiduals(fit, plot = FALSE)
+
+  diagnostics <- rbind(
+    diagnostics,
+    data.frame(
+      Area = area,
+      p = arimaorder(fit)[1],
+      d = arimaorder(fit)[2],
+      q = arimaorder(fit)[3],
+      AICc = fit$aicc,
+      Ljung_Box_p = lb$p.value,
+      Observations = nrow(common_train[[area]])
+    )
+  )
+}
+
+knitr::kable(diagnostics, digits = 4)
+
+residual_plots <- list()
+
+for (area in areas) {
+
+  res <- residuals(arima_models[[area]])
+
+  p1 <- autoplot(res) +
+    labs(title = area, x = "Week", y = "Residuals") +
+    geom_hline(yintercept = 0, linetype = "dashed")
+
+  p2 <- ggAcf(res) +
+    labs(title = "Residual ACF")
+
+  p3 <- ggplot(data.frame(res = as.numeric(res)),
+               aes(x = res)) +
+    geom_histogram(bins = 15) +
+    labs(title = "Residual Distribution",
+         x = "Residuals", y = "Frequency")
+
+  residual_plots[[area]] <- p1 + p2 + p3
+}
+
+combined <- wrap_plots(residual_plots, ncol = 1)
+ggsave("ARIMA_residual_diagnostics.pdf",
+       plot = combined,
+       width = 12,
+       height = 21,
+       units = "in")
+```
+
+## Fit ARIMAX with one biomarker at a time
+```{r}
+predictors <- grep("_lag[0-4]$",
+                   names(area_data),
+                   value = TRUE)
+arimax_models <- list()
+
+# fitting 25 models ( one for each drug and lag) per area
+for (area in areas) {
+
+  area_data <- common_train[[area]]
+
+  y <- area_data$total_EMS_calls 
+
+  arimax_models[[area]] <- list()
+
+  for (predictor in predictors) {
+
+    xreg <- as.matrix(area_data[, predictor, drop = FALSE]) # each biomarker is a predictor
+
+    arimax_models[[area]][[predictor]] <- auto.arima(
+      y,
+      xreg = xreg,
+      d = 0,
+      seasonal = FALSE,
+      stepwise = FALSE,
+      approximation = FALSE
+    )
+  }
+}
+
+# creating summary table of all models
+
+arimax_results <- data.frame()
+
+for (area in areas) {
+
+  for (predictor in predictors) {
+
+    fit <- arimax_models[[area]][[predictor]]
+
+    arimax_results <- rbind(
+      arimax_results,
+      data.frame(
+        Area = area,
+        Predictor = predictor,
+        p = arimaorder(fit)[1],
+        d = arimaorder(fit)[2],
+        q = arimaorder(fit)[3],
+        Coefficient = unname(coef(fit)[predictor]),
+        AICc = fit$aicc,
+        Baseline_AICc = arima_models[[area]]$aicc,
+        Delta_AICc = fit$aicc - arima_models[[area]]$aicc
+      )
+    )
+  }
+}
+# best model for each area
+best_models <- arimax_results |>
+  group_by(Area) |>
+  slice_min(AICc, n = 1, with_ties = FALSE) |>
+  ungroup()
+
+knitr::kable(best_models, digits = 4)
+# best lag for each biomarker within each area
+best_biomarkers <- arimax_results |>
+  mutate(Biomarker = sub("_lag[0-4]$", "", Predictor)) |>
+  group_by(Area, Biomarker) |>
+  slice_min(AICc, n = 1, with_ties = FALSE) |>
+  ungroup() |>
+  arrange(Area, AICc)
+
+knitr::kable(best_biomarkers, digits = 4)
+
+arimax_results |>
+  mutate(
+    Biomarker = sub("_lag[0-4]$", "", Predictor),
+    Lag = sub(".*_lag", "", Predictor)
+  ) |>
+  ggplot(aes(x = Lag, y = Biomarker, fill = Delta_AICc)) +
+  geom_tile(color = "white") +
+  facet_wrap(~ Area, ncol = 3) +
+  scale_fill_gradient2(
+    low = "steelblue",
+    mid = "white",
+    high = "firebrick",
+    midpoint = 0
+  ) +
+  labs(
+    x = "Lag (weeks)",
+    y = "Biomarker",
+    fill = "Delta AICc",
+    title = "ARIMAX Model Performance Relative to Baseline ARIMA"
+  ) +
+  theme_minimal()
+# the deeper the blue, the better the model is than baseline
+```
+
+## Fitting ARIMAX with several biomarkers
+### Selecting best biomarkers to include
+```{r}
+# best lag for each biomarker within each area excluding lag0 for forecasting purposes 
+best_biomarkers <- arimax_results |>
+  filter(!grepl("_lag0$", Predictor)) |>
+  mutate(Biomarker = sub("_lag[0-4]$", "", Predictor)) |>
+  group_by(Area, Biomarker) |>
+  slice_min(AICc, n = 1, with_ties = FALSE) |>
+  ungroup() |>
+  arrange(Area, AICc)
+
+knitr::kable(best_biomarkers, digits = 4)
+
+# checking for multicollinearity
+cor_matrices <- list()
+
+for (area in areas) {
+
+  area_data <- common_train[[area]]
+
+  selected <- best_biomarkers |>
+    filter(Area == area) |>
+    pull(Predictor)
+
+  cor_matrices[[area]] <- cor(
+    area_data[, selected],
+    method = "spearman"
+  )
+}
+
+par(mfrow = c(3, 3))
+
+for (area in areas) {
+
+  corrplot(
+    cor_matrices[[area]],
+    method = "color",
+    addCoef.col = "black",
+    tl.col = "black",
+    tl.cex = 0.7,
+    number.cex = 0.7,
+    type = "upper",
+    diag = FALSE,
+    title = area,
+    mar = c(0, 0, 2, 0)
+  )
+}
+
+par(mfrow = c(1, 1))
+high_correlations <- data.frame()
+
+for (area in areas) {
+
+  mat <- cor_matrices[[area]]
+
+  idx <- which(
+    abs(mat) > 0.7 & upper.tri(mat),
+    arr.ind = TRUE
+  )
+
+  high_correlations <- rbind(
+    high_correlations,
+    data.frame(
+      Area = rep(area, nrow(idx)),
+      Predictor1 = rownames(mat)[idx[, 1]],
+      Predictor2 = colnames(mat)[idx[, 2]],
+      Correlation = mat[idx]
+    )
+  )
+}
+
+knitr::kable(high_correlations, digits = 3)
+# for area 5 and 6 fentanyl_lag3 and norfentanyl_lag3 are highly correlated
+# for area 7, norfentanyl_lag4 and fentanyl_lag4 are highly correlated
+# and oxycodone_lag4 and noroxycodone_lag4 are highly correlated
+
+# compare AIC values to see which to include in data
+best_biomarkers |>
+  filter(
+    Area %in% c("Area 5", "Area 6", "Area 7"),
+    Predictor %in% c("fentanyl_lag3", "norfentanyl_lag3",
+                     "norfentanyl_lag4", "fentanyl_lag4",
+                     "oxycodone_lag4", "noroxycodone_lag4")
+  ) |>
+  select(Area, Predictor, AICc, Delta_AICc) |>
+  arrange(Area, AICc)
+# retain fentanyl_lag3 for area 5 and fentanyl_lag3 for area 6
+# retain norfentanyl_lag4 and oxycodone_lag4 for area 7
+```
+
+### Fitting ARIMAX
+```{r}
+selected_predictors <- list(
+  "Area 1" = c("codeine_lag4"),
+  "Area 2" = c("fentanyl_lag3", "norfentanyl_lag1", "oxycodone_lag2"),
+  "Area 3" = c("oxycodone_lag4", "norfentanyl_lag2", "noroxycodone_lag4"),
+  "Area 4" = c("noroxycodone_lag3","fentanyl_lag2", "oxycodone_lag3"),
+  "Area 5" = c("fentanyl_lag3", "oxycodone_lag1"),
+  "Area 6" = c("fentanyl_lag3", "noroxycodone_lag1", "codeine_lag1",
+               "oxycodone_lag4"),
+  "Area 7" = c("norfentanyl_lag4", "oxycodone_lag4",
+               "codeine_lag4")
+)
+
+multiple_models <- list()
+
+for (area in areas) {
+
+  area_data <- common_train[[area]]
+
+  y <- area_data$total_EMS_calls
+
+  selected <- selected_predictors[[area]]
+
+  xreg <- as.matrix(
+    area_data[, selected, drop = FALSE]
+  )
+
+  multiple_models[[area]] <- auto.arima(
+    y,
+    xreg = xreg,
+    d = 0,
+    seasonal = FALSE,
+    stepwise = FALSE,
+    approximation = FALSE
+  )
+}
+
+# comparing AIC across all fitted models
+multiple_results <- data.frame()
+
+for (area in areas) {
+
+  fit <- multiple_models[[area]]
+
+  best_single <- best_biomarkers |>
+    filter(Area == area) |>
+    slice_min(AICc, n = 1, with_ties = FALSE)
+
+  multiple_results <- rbind(
+    multiple_results,
+    data.frame(
+      Area = area,
+      Predictors = paste(selected_predictors[[area]], 
+                         collapse = ", "),
+      Baseline_AICc = arima_models[[area]]$aicc,
+      Single_AICc = best_single$AICc,
+      Multiple_AICc = fit$aicc,
+      Delta_AICc = fit$aicc - best_single$AICc
+    )
+  )
+}
+
+knitr::kable(multiple_results, digits = 3)
+
+# residual diagnostics for multi predictor models
+multiple_diagnostics <- data.frame()
+
+for (area in areas) {
+
+  fit <- multiple_models[[area]]
+
+  lb <- checkresiduals(fit, plot = FALSE)
+
+  multiple_diagnostics <- rbind(
+    multiple_diagnostics,
+    data.frame(
+      Area = area,
+      p = arimaorder(fit)[1],
+      d = arimaorder(fit)[2],
+      q = arimaorder(fit)[3],
+      AICc = fit$aicc,
+      Ljung_Box_p = lb$p.value
+    )
+  )
+}
+
+knitr::kable(multiple_diagnostics, digits = 4)
+
+multiple_residual_plots <- list()
+
+for (area in areas) {
+
+  res <- residuals(multiple_models[[area]])
+
+  p1 <- autoplot(res) +
+    labs(title = area, x = "Week", y = "Residuals") +
+    geom_hline(yintercept = 0, linetype = "dashed")
+
+  p2 <- ggAcf(res) +
+    labs(title = "Residual ACF")
+
+  p3 <- ggplot(data.frame(res = as.numeric(res)),
+               aes(x = res)) +
+    geom_histogram(bins = 15) +
+    labs(title = "Residual Distribution",
+         x = "Residuals",
+         y = "Frequency")
+
+  multiple_residual_plots[[area]] <- p1 + p2 + p3
+}
+
+combined <- wrap_plots(residual_plots, ncol = 1)
+ggsave("ARIMAX_residual_diagnostics.pdf",
+       plot = combined,
+       width = 12,
+       height = 21,
+       units = "in")
+
+# checking multicollinearity with VIF
+vif_results <- data.frame()
+
+for (area in areas) {
+
+  area_data <- common_train[[area]]
+
+  selected <- selected_predictors[[area]]
+
+  if (length(selected) < 2) {
+    next
+  }
+
+  lm_model <- lm(
+    reformulate(selected, response = "total_EMS_calls"),
+    data = area_data
+  )
+
+  vif_values <- vif(lm_model)
+
+  vif_results <- rbind(
+    vif_results,
+    data.frame(
+      Area = area,
+      Predictor = names(vif_values),
+      VIF = as.numeric(vif_values)
+    )
+  )
+}
+
+knitr::kable(vif_results, digits = 3) 
+# no substantial multicollinearity
+```
+
+## Final Model Selection
+```{r}
+# comparing models using AIC 
+final_selection <- multiple_results |>
+  mutate(
+    Best_Model = case_when(
+      Baseline_AICc <= Single_AICc &
+        Baseline_AICc <= Multiple_AICc ~ "ARIMA",
+
+      Single_AICc <= Multiple_AICc ~ "Single ARIMAX",
+
+      TRUE ~ "Multiple ARIMAX"
+    )
+  )
+
+knitr::kable(final_selection, digits = 3)
+
+# selecting best individual biomarker for each area
+best_single_predictors <- list()
+
+for (area in areas) {
+
+  best_single_predictors[[area]] <- best_biomarkers |>
+    filter(Area == area) |>
+    slice_min(AICc, n = 1, with_ties = FALSE) |>
+    pull(Predictor)
+}
+
+# list of final selected models
+final_models <- list()
+
+for (area in areas) {
+
+  model_type <- final_selection |>
+    filter(Area == area) |>
+    pull(Best_Model)
+
+  if (model_type == "ARIMA") {
+
+    final_models[[area]] <- arima_models[[area]]
+
+  } else if (model_type == "Single ARIMAX") {
+
+    predictor <- best_single_predictors[[area]]
+
+    final_models[[area]] <- arimax_models[[area]][[predictor]]
+
+  } else {
+
+    final_models[[area]] <- multiple_models[[area]]
+
+  }
+}
+final_models
+
+# checking residual diagnostics for the final models
+final_model_diagnostics <- data.frame()
+
+for (area in areas) {
+
+  fit <- final_models[[area]]
+
+  lb <- checkresiduals(fit, plot = FALSE)
+
+  final_model_diagnostics <- rbind(
+    final_model_diagnostics,
+    data.frame(
+      Area = area,
+      Model = final_selection$Best_Model[
+        final_selection$Area == area
+      ],
+      p = arimaorder(fit)[1],
+      d = arimaorder(fit)[2],
+      q = arimaorder(fit)[3],
+      AICc = fit$aicc,
+      Ljung_Box_p = lb$p.value
+    )
+  )
+}
+
+knitr::kable(final_model_diagnostics, digits = 4)
+
+final_residual_plots <- list()
+
+for (area in areas) {
+
+  res <- residuals(final_models[[area]])
+
+  p1 <- autoplot(res) +
+    labs(title = area, x = "Week", y = "Residuals") +
+    geom_hline(yintercept = 0, linetype = "dashed")
+
+  p2 <- ggAcf(res) +
+    labs(title = "Residual ACF")
+
+  p3 <- ggplot(data.frame(res = as.numeric(res)),
+               aes(x = res)) +
+    geom_histogram(bins = 15) +
+    labs(title = "Residual Distribution",
+         x = "Residuals",
+         y = "Frequency")
+
+  final_residual_plots[[area]] <- p1 + p2 + p3
+}
+
+combined <- wrap_plots(residual_plots, ncol = 1)
+ggsave("Final_Models_residual_diagnostics.pdf",
+       plot = combined,
+       width = 12,
+       height = 21,
+       units = "in")
+
+# final model coefficents
+coefficient_results <- data.frame()
+
+for (area in areas) {
+
+  fit <- final_models[[area]]
+
+  estimates <- coef(fit)
+
+  se <- sqrt(diag(vcov(fit)))
+
+  biomarker <- grep("_lag[0-4]$",
+                    names(estimates),
+                    value = TRUE)
+
+  if (length(biomarker) == 0) {
+    next
+  }
+
+  coefficient_results <- rbind(
+    coefficient_results,
+    data.frame(
+      Area = area,
+      Predictor = biomarker,
+      Estimate = unname(estimates[biomarker]),
+      SE = unname(se[biomarker]),
+      Lower_CI = unname(estimates[biomarker] -
+                          1.96 * se[biomarker]),
+      Upper_CI = unname(estimates[biomarker] +
+                          1.96 * se[biomarker]),
+      P_value = unname(
+        2 * pnorm(-abs(estimates[biomarker] /
+                         se[biomarker]))
+      )
+    )
+  )
+}
+
+knitr::kable(coefficient_results, digits = 4)
+```
+* For Area 1, a one unit increase in log-transformed codeine concentration four weeks earlier is associated with a decrease of 1.05 EMS calls in the current week, accounting for temporal dependence (*p* = 0.09 > 0.05).
+* For Area 2, a one unit increase in log-transformed fentanyl concentration three weeks earlier is associated with a decrease of 2.17 EMS calls in the current week, accounting for temporal dependence (*p* = 0 < 0.05).
+* For Area 3, a one unit increase in log-transformed norfentanyl concentration two weeks earlier is associated with an increase of 0.28 EMS calls in the current week, accounting for temporal dependence (*p* = 0 < 0.05).
+* For Area 4, a one unit increase in log-transformed fentanyl concentration three weeks earlier is associated with a decrease of 0.25 EMS calls in the current week, accounting for temporal dependence (*p* = 0.03 < 0.05).
+* For Area 5, a one unit increase in log-transformed fentanyl concentration three weeks earlier is associated with an increase of 0.17 EMS calls in the current week, accounting for temporal dependence (*p* = 0 < 0.05).
+* For Area 6, a one unit increase in log-transformed fentanyl concentration three weeks earlier is associated with a decrease of 0.66 EMS calls in the current week, accounting for temporal dependence (*p* = 0.003 < 0.05).
+* For Area 7, a one unit increase in log-transformed norfentanyl concentration four weeks earlier is associated with an increase of 0.41 EMS calls in the current week, accounting for temporal dependence (*p* = 0 < 0.05).
