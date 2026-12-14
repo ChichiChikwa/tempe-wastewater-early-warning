@@ -1,0 +1,335 @@
+---
+title: "Forecast Evaluation and Count Models"
+author: "Chisunta Chikwamu (Person 3)"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+library(forecast)
+library(MASS)       # glm.nb for negative binomial models
+library(ggplot2)
+library(here)
+
+res   <- readRDS(here("analysis", "arima_arimax_results.rds"))   #from Emily's analysis
+areas <- paste("Area", 1:7)
+
+fig_dir <- here("outputs", "figures")
+dir.create(fig_dir, recursive = TRUE, showWarnings = FALSE)
+```
+
+## Research question
+
+Do models with wastewater forecast weekly EMS calls better than models without it,
+and does this hold for count models?
+
+## 1. Setup: same split and metrics for every model
+
+**Training weeks:** 
+
+Emily's `common_train` (each area from its first complete week to 2025-10-06).
+  
+**Test weeks:** 
+
+the last 12 weeks, 2025-10-13 to 2025-12-29 (not used to fit any model).
+
+**Error metrics (team decision):**
+
+MAE and RMSE on the test weeks. MAE = average size of the error in calls per week. RMSE = like MAE, but big misses count more.
+
+**Rolling-origin, one-week-ahead forecasts:**
+
+for each test week, we refit the model on all weeks before it, then forecast that week. This is how the model would be used in practice: every Monday, forecast the coming week with all data so far. All wastewater predictors are lagged 1–4 weeks, so they are known before the week being forecast.
+
+```{r split}
+full <- lapply(areas, function(a) {
+  d <- rbind(res$common_train[[a]], res$test[res$test$matched_area == a, ])
+  d <- d[order(d$opioid_date), ]
+  d$calls_lag1 <- c(NA, head(d$total_EMS_calls, -1))# last week's calls (for count models)
+  d$is_test    <- d$opioid_date >= as.Date("2025-10-13")
+  d
+})
+names(full) <- areas
+
+data.frame(Area        = areas,
+           train_weeks = sapply(full, function(d) sum(!d$is_test)),
+           test_weeks  = sapply(full, function(d) sum(d$is_test)),
+           train_start = sapply(full, function(d) format(min(d$opioid_date))))
+
+mae  <- function(obs, pred) mean(abs(obs - pred))
+rmse <- function(obs, pred) sqrt(mean((obs - pred)^2))
+```
+
+## 2. Count models (Poisson or negative binomial)
+
+Weekly calls are small counts, so we also fit count models. Each count model is a GLM
+with a log link and uses last week's calls, `log(1 + calls_lag1)`, so it follows
+the series over time (like an AR(1) term), plus a summer indicator (June–September)
+from the EDA.
+
+**Count baseline:** 
+
+`calls ~ log(1 + calls_lag1) + summer`
+
+**Count + wastewater:** 
+
+the baseline plus Person 2's best single drug for that area.
+
+**Poisson or negative binomial?**
+
+We fit the Poisson baseline on the training weeks and check the dispersion ratio (Pearson chi-squared / df). If it is above 1.2 we use negative binomial, otherwise Poisson.
+
+```{r count-family}
+count_family <- sapply(areas, function(a) {
+  tr  <- full[[a]][!full[[a]]$is_test & !is.na(full[[a]]$calls_lag1), ]
+  fit <- glm(total_EMS_calls ~ log1p(calls_lag1) + summer, family = poisson, data = tr)
+  disp <- sum(residuals(fit, type = "pearson")^2) / fit$df.residual
+  c(dispersion = round(disp, 2), family = ifelse(disp > 1.2, "negbin", "poisson"))
+})
+t(count_family)
+```
+
+```{r count-fit}
+fit_count <- function(formula, data, family) {
+  if (family == "negbin") {
+    f <- tryCatch(glm.nb(formula, data = data), error = function(e) NULL)
+    if (!is.null(f)) return(f)      # fall back to Poisson if NB fails
+  }
+  glm(formula, family = poisson, data = data)
+}
+
+# Fit on all training weeks (for the coefficient table)
+count_coefs <- do.call(rbind, lapply(areas, function(a) {
+  tr   <- full[[a]][!full[[a]]$is_test & !is.na(full[[a]]$calls_lag1), ]
+  drug <- res$best_single_predictors[[a]]
+  fam  <- count_family["family", a]
+  f    <- fit_count(reformulate(c("log1p(calls_lag1)", "summer", drug),
+                                "total_EMS_calls"), tr, fam)
+  s    <- summary(f)$coefficients
+  data.frame(Area = a, Family = fam, Predictor = drug,
+             Rate_ratio = exp(s[drug, 1]),
+             Lower = exp(s[drug, 1] - 1.96 * s[drug, 2]),
+             Upper = exp(s[drug, 1] + 1.96 * s[drug, 2]),
+             p_value = s[drug, 4])
+}))
+knitr::kable(count_coefs, digits = 3, row.names = FALSE,
+             caption = "Count + wastewater models: rate ratio for the drug (training weeks)")
+```
+
+A rate ratio above 1 means more EMS calls when the drug level was higher (1 unit higher on the log scale) that many weeks earlier. Below 1 means fewer calls.
+
+## 3. Rolling-origin forecasts on the 12 test weeks
+
+```{r forecasts}
+# refit an ARIMA / ARIMAX with Emily's order on the data so far, forecast 1 week
+arima_1step <- function(old_fit, y, xreg_train = NULL, xreg_new = NULL) {
+  ord  <- arimaorder(old_fit)
+  mean <- "intercept" %in% names(coef(old_fit))
+  fit_it <- function(method) {
+    if (is.null(xreg_train)) Arima(y, order = ord, include.mean = mean, method = method)
+    else Arima(y, order = ord, include.mean = mean, xreg = xreg_train, method = method)
+  }
+  f <- tryCatch(fit_it("ML"), error = function(e) fit_it("CSS"))
+  if (is.null(xreg_new)) as.numeric(forecast(f, h = 1)$mean)
+  else as.numeric(forecast(f, h = 1, xreg = xreg_new)$mean)
+}
+
+fc <- do.call(rbind, lapply(areas, function(a) {
+  d     <- full[[a]]
+  single <- res$best_single_predictors[[a]]
+  multi  <- res$selected_predictors[[a]]
+  fam    <- count_family["family", a]
+  test_rows <- which(d$is_test)
+
+  do.call(rbind, lapply(test_rows, function(i) {
+    past <- d[1:(i - 1), ]
+    now  <- d[i, ]
+    y    <- past$total_EMS_calls
+    cpast <- past[!is.na(past$calls_lag1), ]
+
+    f_base   <- fit_count(total_EMS_calls ~ log1p(calls_lag1) + summer, cpast, fam)
+    f_countw <- fit_count(reformulate(c("log1p(calls_lag1)", "summer", single),
+                                      "total_EMS_calls"), cpast, fam)
+
+    data.frame(
+      Area = a, opioid_date = now$opioid_date, Observed = now$total_EMS_calls,
+      `Training mean`    = mean(y),
+      `ARIMA`            = arima_1step(res$arima_models[[a]], y),
+      `ARIMAX (1 drug)`  = arima_1step(res$arimax_models[[a]][[single]], y,
+                                       as.matrix(past[, single, drop = FALSE]),
+                                       as.matrix(now[, single, drop = FALSE])),
+      `ARIMAX (several)` = arima_1step(res$multiple_models[[a]], y,
+                                       as.matrix(past[, multi, drop = FALSE]),
+                                       as.matrix(now[, multi, drop = FALSE])),
+      `Count baseline`   = unname(predict(f_base,   newdata = now, type = "response")),
+      `Count + wastewater` = unname(predict(f_countw, newdata = now, type = "response")),
+      check.names = FALSE)
+  }))
+}))
+
+# a count of calls cannot be negative
+models <- setdiff(names(fc), c("Area", "opioid_date", "Observed"))
+fc[models] <- lapply(fc[models], function(x) pmax(x, 0))
+
+saveRDS(fc, here("analysis", "forecasts_test_weeks.rds"))
+```
+
+## 4. Forecast performance (MAE and RMSE)
+
+```{r performance}
+perf <- do.call(rbind, lapply(split(fc, fc$Area), function(d)
+  do.call(rbind, lapply(models, function(m)
+    data.frame(Area = d$Area[1], Model = m,
+               MAE = mae(d$Observed, d[[m]]), RMSE = rmse(d$Observed, d[[m]]))))))
+
+# wide tables: one row per area, one column per model
+mae_tab  <- reshape(perf[, c("Area", "Model", "MAE")],  idvar = "Area",
+                    timevar = "Model", direction = "wide")
+rmse_tab <- reshape(perf[, c("Area", "Model", "RMSE")], idvar = "Area",
+                    timevar = "Model", direction = "wide")
+names(mae_tab)  <- sub("^MAE\\.", "", names(mae_tab))
+names(rmse_tab) <- sub("^RMSE\\.", "", names(rmse_tab))
+
+# all areas together (84 test weeks)
+overall <- sapply(models, function(m) c(MAE = mae(fc$Observed, fc[[m]]),
+                                         RMSE = rmse(fc$Observed, fc[[m]])))
+
+knitr::kable(mae_tab,  digits = 2, row.names = FALSE,
+             caption = "Test MAE (calls per week) by area and model")
+knitr::kable(rmse_tab, digits = 2, row.names = FALSE,
+             caption = "Test RMSE (calls per week) by area and model")
+knitr::kable(t(overall), digits = 2, caption = "All areas together (84 test weeks)")
+
+# best model in each area
+best_by_area <- do.call(rbind, lapply(split(perf, perf$Area), function(d)
+  data.frame(Area = d$Area[1],
+             Best_MAE_model  = d$Model[which.min(d$MAE)],
+             Best_RMSE_model = d$Model[which.min(d$RMSE)])))
+knitr::kable(best_by_area, row.names = FALSE)
+```
+
+## 5. With vs. without wastewater
+
+For each pair, a negative change means adding wastewater **lowered** the error (better forecasts). The Diebold–Mariano test asks whether the difference in squared errors is larger than chance. With only 12 test weeks per area this test has little power, so we read the p-values with care.
+
+```{r compare-wastewater}
+pairs <- list(c("ARIMA", "ARIMAX (1 drug)"),
+              c("ARIMA", "ARIMAX (several)"),
+              c("Count baseline", "Count + wastewater"))
+
+ww_compare <- do.call(rbind, lapply(pairs, function(p)
+  do.call(rbind, lapply(split(fc, fc$Area), function(d) {
+    e0 <- d$Observed - d[[p[1]]]; e1 <- d$Observed - d[[p[2]]]
+    dm <- tryCatch(dm.test(e0, e1, h = 1, power = 2)$p.value, error = function(e) NA)
+    data.frame(Without = p[1], With = p[2], Area = d$Area[1],
+               MAE_without = mae(d$Observed, d[[p[1]]]),
+               MAE_with    = mae(d$Observed, d[[p[2]]]),
+               Change_pct  = 100 * (mae(d$Observed, d[[p[2]]]) /
+                                    mae(d$Observed, d[[p[1]]]) - 1),
+               DM_p = dm)
+  }))))
+knitr::kable(ww_compare, digits = 3, row.names = FALSE,
+             caption = "MAE without vs. with wastewater (negative change = wastewater helped)")
+
+# in how many of the 7 areas did wastewater help?
+aggregate(cbind(helped = Change_pct < 0,
+                helped_significantly = Change_pct < 0 & DM_p < 0.05) ~ With,
+          data = ww_compare, FUN = function(x) sum(x, na.rm = TRUE),
+          na.action = na.pass)
+```
+
+## 6. Plots
+
+```{r plot-forecasts, fig.height=9, fig.width=9}
+long <- do.call(rbind, lapply(models, function(m)
+  data.frame(Area = fc$Area, opioid_date = fc$opioid_date,
+             Model = m, Forecast = fc[[m]])))
+long$Model <- factor(long$Model, levels = models)
+show <- c("ARIMA", "ARIMAX (1 drug)", "Count baseline", "Count + wastewater")
+
+p_fc <- ggplot() +
+  geom_line(data = fc, aes(opioid_date, Observed), linewidth = 0.9) +
+  geom_point(data = fc, aes(opioid_date, Observed), size = 1.4) +
+  geom_line(data = subset(long, Model %in% show),
+            aes(opioid_date, Forecast, colour = Model), linewidth = 0.7) +
+  facet_wrap(~ Area, ncol = 2, scales = "free_y") +
+  scale_colour_manual(values = c("#1b9e77", "#d95f02", "#7570b3", "#e7298a")) +
+  labs(x = "Week (test period)", y = "Weekly EMS calls", colour = NULL,
+       title = "Observed EMS calls (black) vs. one-week-ahead forecasts",
+       subtitle = "Test weeks: Oct 13 to Dec 29, 2025") +
+  theme_minimal(base_size = 11) + theme(legend.position = "bottom")
+p_fc
+ggsave(file.path(fig_dir, "p3_forecasts_test_weeks.png"), p_fc,
+       width = 9, height = 9, dpi = 300, bg = "white")
+```
+
+```{r plot-mae, fig.height=5, fig.width=9}
+perf$Model <- factor(perf$Model, levels = models)
+p_mae <- ggplot(perf, aes(Area, MAE, fill = Model)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.75) +
+  scale_fill_manual(values = c("grey70", "#1b9e77", "#d95f02", "#e6ab02",
+                               "#7570b3", "#e7298a")) +
+  labs(x = NULL, y = "Test MAE (calls per week)", fill = NULL,
+       title = "Forecast error by area and model (lower is better)") +
+  theme_minimal(base_size = 11) + theme(legend.position = "bottom")
+p_mae
+ggsave(file.path(fig_dir, "p3_mae_by_area.png"), p_mae,
+       width = 9, height = 5, dpi = 300, bg = "white")
+```
+
+## 7. Final comparison table (all models)
+
+```{r final-table}
+final_table <- data.frame(
+  Model = models,
+  Uses_wastewater = models %in% c("ARIMAX (1 drug)", "ARIMAX (several)",
+                                  "Count + wastewater"),
+  MAE_all_areas   = overall["MAE", ],
+  RMSE_all_areas  = overall["RMSE", ],
+  MAE_Area1       = sapply(models, function(m) perf$MAE[perf$Area == "Area 1" & perf$Model == m]),
+  MAE_Area2       = sapply(models, function(m) perf$MAE[perf$Area == "Area 2" & perf$Model == m]),
+  Areas_best_MAE  = sapply(models, function(m) sum(best_by_area$Best_MAE_model == m)),
+  row.names = NULL)
+final_table <- final_table[order(final_table$MAE_all_areas), ]
+knitr::kable(final_table, digits = 2, row.names = FALSE,
+             caption = "Final comparison: all models on the same 12 test weeks")
+write.csv(final_table, here("outputs", "final_comparison_table.csv"), row.names = FALSE)
+```
+
+## 8. Findings
+
+**Wastewater did not improve forecasts overall.** 
+
+Across all 7 areas (84 test weeks), the best model was the **count baseline without wastewater** (MAE 0.98 calls per week, RMSE 1.39). The ARIMA baseline came next (MAE 1.07). Both ARIMAX models (MAE 1.13) did no better than simply predicting the training mean (MAE 1.12). Adding wastewater to the count model also made it slightly worse overall (MAE 1.03 vs 0.98).
+
+**Results by area.** 
+
+Wastewater helped in only some areas:
+
+**Area 2:** every wastewater model beat its baseline. Count + wastewater had the lowest error of all models (MAE 1.59 vs 1.80 for the count baseline and 2.21 for ARIMA).
+
+**Area 6:** the 1-drug ARIMAX (-16% MAE vs ARIMA) and count + wastewater (-20% vs count baseline) both helped.
+
+**Areas 1, 3, 5 and 7:** adding wastewater made forecasts worse, by up to 34% for ARIMAX in Area 7 and 56% for the count model in Area 7.
+
+**Area 4** had zero calls in all 12 test weeks, so every model was close to right and the comparison there means little.
+
+No wastewater improvement was statistically significant by the Diebold–Mariano test
+except in Area 4, which is not meaningful. With only 12 test weeks per area, these
+tests have little power.
+
+**Training fit vs. forecasting.**
+
+Emily found that ARIMAX had a lower AICc than ARIMA in every area. But on new weeks, ARIMAX did not forecast better. The drug and lag for each area were picked from 25 options using the training weeks, so part of that better fit is likely chance (overfitting), which does not carry over to new data.
+
+**Direction of the effects.** 
+
+In the count models, the drug's rate ratio was below 1 in Areas 1, 2, 4 and 6 (for example, Area 2 fentanyl 3 weeks earlier: RR 0.72, 95% CI 0.60–0.86): higher drug levels were followed by **fewer** EMS calls. Only Areas 3, 5 and 7 had rate ratios above 1, and none of these were significant. A useful early-warning signal would need a positive link, so these results do not support using wastewater as a warning signal in this data.
+
+**Count vs. Gaussian models.** 
+
+The count models forecast better than ARIMA in most areas (best MAE in 4 of 7 areas for the count baseline, 3 of 7 for count + wastewater; ARIMA was never best by MAE). Weekly calls are small counts, and models built for counts fit them better. Negative binomial was used in Areas 1, 2, 4 and 5 (dispersion 1.26–1.35) and Poisson in Areas 3, 6 and 7.
+
+**Limitations.** 
+
+Only 12 test weeks (Oct–Dec 2025), one test period, small counts in most areas, and filled-in wastewater values in some weeks (many in Area 3).

@@ -23,6 +23,8 @@ final <- read.csv(here("data", "processed", "final merged dataset.csv"))
 # same cleaning as lag_ts.Rmd 
 final$matched_area <- trimws(final$matched_area)
 final$target       <- tolower(trimws(final$target))
+# week of each row (same definition as in 00_build_data.Rmd)
+final$date <- lubridate::make_date(final$year, final$month, final$weekstart)
 
 areas <- paste("Area", 1:7)
 drugs <- c("codeine", "fentanyl", "norfentanyl", "noroxycodone", "oxycodone")
@@ -94,10 +96,10 @@ test <- model_data |>
 ```{r}
 # establishing a common training period for each area excluding any missing data 
 predictors <- grep("_lag[0-4]$",
-                   names(area_data),
+                   names(train),
                    value = TRUE)
 length(predictors)
-colSums(is.na(area_data[, predictors]))
+colSums(is.na(train[, predictors]))
 
 common_train <- list()
 
@@ -283,7 +285,7 @@ for (area in areas) {
 }
 
 combined <- wrap_plots(residual_plots, ncol = 1)
-ggsave("ARIMA_residual_diagnostics.pdf",
+ggsave(here("outputs", "figures", "ARIMA_residual_diagnostics.pdf"),
        plot = combined,
        width = 12,
        height = 21,
@@ -364,7 +366,7 @@ best_biomarkers <- arimax_results |>
 
 knitr::kable(best_biomarkers, digits = 4)
 
-arimax_results |>
+p_delta <- arimax_results |>
   mutate(
     Biomarker = sub("_lag[0-4]$", "", Predictor),
     Lag = sub(".*_lag", "", Predictor)
@@ -385,6 +387,9 @@ arimax_results |>
     title = "ARIMAX Model Performance Relative to Baseline ARIMA"
   ) +
   theme_minimal()
+p_delta
+ggsave(here("outputs", "figures", "arimax_delta_aicc.png"), p_delta,
+       width = 9, height = 6, dpi = 300, bg = "white")
 # the deeper the blue, the better the model is than baseline
 ```
 
@@ -591,8 +596,8 @@ for (area in areas) {
   multiple_residual_plots[[area]] <- p1 + p2 + p3
 }
 
-combined <- wrap_plots(residual_plots, ncol = 1)
-ggsave("ARIMAX_residual_diagnostics.pdf",
+combined <- wrap_plots(multiple_residual_plots, ncol = 1)
+ggsave(here("outputs", "figures", "ARIMAX_residual_diagnostics.pdf"),
        plot = combined,
        width = 12,
        height = 21,
@@ -648,6 +653,7 @@ final_selection <- multiple_results |>
   )
 
 knitr::kable(final_selection, digits = 3)
+write.csv(final_selection, here("outputs", "model_aicc_comparison.csv"), row.names = FALSE)
 
 # selecting best individual biomarker for each area
 best_single_predictors <- list()
@@ -713,6 +719,7 @@ for (area in areas) {
 }
 
 knitr::kable(final_model_diagnostics, digits = 4)
+write.csv(final_model_diagnostics, here("outputs", "final_model_diagnostics.csv"), row.names = FALSE)
 
 final_residual_plots <- list()
 
@@ -737,8 +744,8 @@ for (area in areas) {
   final_residual_plots[[area]] <- p1 + p2 + p3
 }
 
-combined <- wrap_plots(residual_plots, ncol = 1)
-ggsave("Final_Models_residual_diagnostics.pdf",
+combined <- wrap_plots(final_residual_plots, ncol = 1)
+ggsave(here("outputs", "figures", "Final_Models_residual_diagnostics.pdf"),
        plot = combined,
        width = 12,
        height = 21,
@@ -787,7 +794,7 @@ knitr::kable(coefficient_results, digits = 4)
 * For Area 1, a one unit increase in log-transformed codeine concentration four weeks earlier is associated with a decrease of 1.05 EMS calls in the current week, accounting for temporal dependence (*p* = 0.09 > 0.05).
 * For Area 2, a one unit increase in log-transformed fentanyl concentration three weeks earlier is associated with a decrease of 2.17 EMS calls in the current week, accounting for temporal dependence (*p* = 0 < 0.05).
 * For Area 3, a one unit increase in log-transformed norfentanyl concentration two weeks earlier is associated with an increase of 0.28 EMS calls in the current week, accounting for temporal dependence (*p* = 0 < 0.05).
-* For Area 4, a one unit increase in log-transformed fentanyl concentration three weeks earlier is associated with a decrease of 0.25 EMS calls in the current week, accounting for temporal dependence (*p* = 0.03 < 0.05).
+* For Area 4, a one unit increase in log-transformed norfentanyl concentration three weeks earlier is associated with a decrease of 0.25 EMS calls in the current week, accounting for temporal dependence (*p* = 0.03 < 0.05).
 * For Area 5, a one unit increase in log-transformed fentanyl concentration three weeks earlier is associated with an increase of 0.17 EMS calls in the current week, accounting for temporal dependence (*p* = 0 < 0.05).
 * For Area 6, a one unit increase in log-transformed fentanyl concentration three weeks earlier is associated with a decrease of 0.66 EMS calls in the current week, accounting for temporal dependence (*p* = 0.003 < 0.05).
 * For Area 7, a one unit increase in log-transformed norfentanyl concentration four weeks earlier is associated with an increase of 0.41 EMS calls in the current week, accounting for temporal dependence (*p* = 0 < 0.05).
@@ -806,7 +813,7 @@ saveRDS(
     final_models = final_models, # tells you the best models for each area
     final_selection = final_selection # compares each model and gives best model
   ),
-  file = "arima_arimax_results.rds"
+  file = here("analysis", "arima_arimax_results.rds")
 )
 # can load this with results <- readRDS("arima_arimax_results.rds")
 
@@ -850,7 +857,7 @@ knitr::kable(model_specifications)
 
 write.csv(
   model_specifications,
-  "model_specifications.csv",
+  here("analysis", "model_specifications.csv"),
   row.names = FALSE
 )
 ```

@@ -1,5 +1,0 @@
-## Early-warning model
-
-```{r}
-# your code here
-```

@@ -122,7 +122,7 @@ round(100 * (1 - sapply(drugs, function(d)
 
 ## 4. Build lags 0–4 inside each area
 
-`fentanyl_lag2` in week t is the fentanyl level from week t − 2 in the **same area**.
+`fentanyl_lag2` in week t is the fentanyl level from week t - 2 in the **same area**.
 Lags are made inside each area, so a lag never reaches into another area.
 The first k weeks of each area have no lag-k value (NA).
 

@@ -6,7 +6,6 @@ authors: Emily Han, Kaya Dua & Chisunta Chikwamu
 
 
 # EDA
-=======
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE)
 library(hexbin)
@@ -454,7 +453,7 @@ final <- final |>
 # creating a total number of EMS calls per week variable
 final <- final |> 
   group_by(opioid_date, matched_area) |>
-  mutate(no.ems.calls = n_distinct(PrimaryKey)) |> # calls that have a distinct primary key
+  mutate(no.ems.calls = n_distinct(PrimaryKey, na.rm = TRUE)) |> # distinct calls; NA keys are not calls
   ungroup()
 ```
 
@@ -520,6 +519,27 @@ par(mfrow = c(1, 1))
 # PNML looks pretty right skewed. Also, approx. 40.75% of PNML measurements are missing.
 ```
 
+Drug levels counted once per wastewater sample. In `final`, each sample is repeated
+once for every call in that area and week, so the summary above gives busy weeks
+more weight. Here each sample counts once.
+
+```{r cont-pnml-samples}
+ww <- unique(final[!is.na(final$matched_area) & !is.na(final$target),
+                   c("matched_area", "opioid_date", "target", "pnml")])
+cat("Wastewater samples:", nrow(ww), "  missing pnml:",
+    round(100 * mean(is.na(ww$pnml)), 1), "%\n")
+summary(ww$pnml)
+
+save_base("cont_pnml_raw_vs_log", function() {
+  old <- par(mfrow = c(1, 2))
+  hist(ww$pnml, breaks = 40, col = "steelblue", border = "white",
+       main = "Drug level (raw)", xlab = "pnml")
+  hist(log1p(ww$pnml), breaks = 40, col = "steelblue", border = "white",
+       main = "Drug level (log scale)", xlab = "log(1 + pnml)")
+  par(old)
+}, width = 9, height = 4)
+```
+
 Temporal Variables
 ```{r}
 # unique primary keys
@@ -558,13 +578,14 @@ month_counts <- table(factor(
   labels = month.abb
 ))
 
-barplot(
-  month_counts,
-  main = "Number of Calls by Month",
-  xlab = "Month",
-  ylab = "Number of Calls",
-  col = "steelblue"
-)
+save_base("temporal_calls_by_month", function()
+  barplot(
+    month_counts,
+    main = "Number of Calls by Month",
+    xlab = "Month",
+    ylab = "Number of Calls",
+    col = "steelblue"
+  ))
 
 # calls by hour
 hour_counts <- table(factor(
@@ -572,13 +593,14 @@ hour_counts <- table(factor(
   levels = 0:23
 ))
 
-barplot(
-  hour_counts,
-  main = "Number of Calls by Hour",
-  xlab = "Hour of Day",
-  ylab = "Number of Calls",
-  col = "steelblue"
-)
+save_base("temporal_calls_by_hour", function()
+  barplot(
+    hour_counts,
+    main = "Number of Calls by Hour",
+    xlab = "Hour of Day",
+    ylab = "Number of Calls",
+    col = "steelblue"
+  ))
 
 length(unique(final$opioid_date))
 
@@ -707,7 +729,7 @@ p3 <- ggplot(plot_data, aes(x = logpnml, y = no.ems.calls)) +
   theme_minimal()
 
 p4 <- plot_data |>
-  group_by(target) |>
+  group_by(target, matched_area) |>   # make lags inside each area, not across areas
   arrange(opioid_date, .by_group = TRUE) |>
   mutate(
     lag0 = logpnml,
@@ -811,15 +833,13 @@ ggplot(data = subset(final, !is.na(target)),
   theme_minimal()
 
 
-ggsave(
-  "Bivariate Plots.pdf",
-  plot = c(p1, p2, p3, p4, p5, p6),
-  path = "/Users/emilyhan/Documents/Masters/Data4Good/kaggle/outputs/figures",
-  width = 14,
-  height = 12,
-  units = "in",
-  bg = "white"
-)
+# save each bivariate plot to outputs/figures (ggsave saves one plot at a time)
+bivar_plots <- list(p1 = p1, p2 = p2, p3 = p3, p4 = p4, p5 = p5, p6 = p6)
+for (nm in names(bivar_plots)) {
+  ggsave(file.path(fig_dir, paste0("bivariate_", nm, ".png")),
+         plot = bivar_plots[[nm]], width = 14, height = 12, units = "in",
+         dpi = 300, bg = "white")
+}
 
 ```
 

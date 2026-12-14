@@ -863,6 +863,16 @@ make_heat <- function(lag_df, title) {
 
 make_heat(task5_lags, "Prewhitened Lagged Correlations")
 make_heat(task6_results, "Direct Lagged Correlations")
+
+# save both heatmaps for the report
+fig_dir <- here("outputs", "figures")
+dir.create(fig_dir, recursive = TRUE, showWarnings = FALSE)
+png(file.path(fig_dir, "lag_heat_prewhitened.png"), width = 7, height = 8, units = "in", res = 200)
+make_heat(task5_lags, "Prewhitened Lagged Correlations")
+invisible(dev.off())
+png(file.path(fig_dir, "lag_heat_direct.png"), width = 7, height = 8, units = "in", res = 200)
+make_heat(task6_results, "Direct Lagged Correlations")
+invisible(dev.off())
 ```
 Most cells are orange or light red-orange, meaning weak correlations, and neither map should have a vertical stripe of the same color at one lag. So there is no consistent wastewater-to-EMS lag.
 

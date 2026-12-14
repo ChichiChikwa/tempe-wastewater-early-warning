@@ -1,5 +1,5 @@
 ---
-title: "2560 project EH"
+title: "Step 00: Build the merged dataset"
 author: "Emily Han"
 date: "2026-11-21"
 output: pdf_document
@@ -7,13 +7,15 @@ output: pdf_document
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE)
-train <- read.csv("/Users/emilyhan/Documents/Masters/Data4Good/kaggle/data/raw/train.csv")
+library(here)
+# raw files go in data/raw/ (not on GitHub: too large). Needs internet for the area map below.
+train <- read.csv(here("data", "raw", "train.csv"))
 #install.packages("tidyverse")
 library(tidyverse)
 #install.packages("rlang")
-wastewater <- read.csv("/Users/emilyhan/Documents/Masters/Data4Good/kaggle/data/raw/wastewater.csv")
+wastewater <- read.csv(here("data", "raw", "wastewater.csv"))
 library(lubridate)
-test <- read.csv("/Users/emilyhan/Documents/Masters/Data4Good/kaggle/data/raw/test.csv")
+test <- read.csv(here("data", "raw", "test.csv"))
 library(sf)
 ```
 
@@ -156,6 +158,6 @@ final <- final |>
          date = make_date(year, month, weekstart))
 
 
-write.csv(final, "/Users/emilyhan/Documents/Masters/Data4Good/kaggle/data/processed/final merged dataset.csv")
+write.csv(final, here("data", "processed", "final merged dataset.csv"))
 ```
 

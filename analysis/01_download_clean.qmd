@@ -1,5 +1,0 @@
-## Download and clean data
-
-```{r}
-# your code here
-```

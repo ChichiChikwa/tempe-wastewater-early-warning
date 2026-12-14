@@ -1,0 +1,8 @@
+"Area","Predictors","Baseline_AICc","Single_AICc","Multiple_AICc","Delta_AICc","Best_Model"
+"Area 1","codeine_lag4",324.147727420938,323.565363846112,323.565363846112,0,"Single ARIMAX"
+"Area 2","fentanyl_lag3, norfentanyl_lag1, oxycodone_lag2",316.954036306907,313.247092943471,313.41342802446,0.166335080989597,"Single ARIMAX"
+"Area 3","oxycodone_lag4, norfentanyl_lag2, noroxycodone_lag4",165.203920375956,162.190454376593,165.939776698191,3.74932232159782,"Single ARIMAX"
+"Area 4","noroxycodone_lag3, fentanyl_lag2, oxycodone_lag3",91.813291349886,89.3455194898368,96.096281333052,6.75076184321519,"Single ARIMAX"
+"Area 5","fentanyl_lag3, oxycodone_lag1",149.98544064346,146.523967639204,147.677070375832,1.15310273662809,"Single ARIMAX"
+"Area 6","fentanyl_lag3, noroxycodone_lag1, codeine_lag1, oxycodone_lag4",204.994214903717,198.061297337551,201.039300704372,2.9780033668209,"Single ARIMAX"
+"Area 7","norfentanyl_lag4, oxycodone_lag4, codeine_lag4",224.283191751367,219.74901698499,224.064216535902,4.31519955091264,"Single ARIMAX"
