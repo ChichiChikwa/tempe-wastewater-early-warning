@@ -37,30 +37,48 @@ out <- function(...) {
 }
 ```
 
-# 1. Introduction
+# Introduction
 
 Opioid overdose is a public health epidemic. Across the United States, there were approximately 70,000 drug overdose deaths in 2025 (National Center for Health Statistics [NCHS], 2026). While this was a decrease from the estimated amount in 2024, some states, including Arizona, saw increases of 10% or more (NCHS, 2026). This project focuses on Tempe, Arizona, whose fatal overdose rate increased by 25% and was higher than Mariposa County levels between 2019 and 2023 (City of Tempe, 2024). Additionally, most of these fatal overdoses are associated with opioids, particularly fentanyl. Tempe has been a pioneer in using data for opioid prevention and response. It was the first city in the United States to use wastewater data to guide opioid services (City of Tempe, 2024). Wastewater-based epidemiology is not a new technique but has not been utilized in research in the opioid crisis. It has been most commonly used in detecting infectious diseases, first emerging during the COVID-19 pandemic ([National Academies of Sciences et al., 2023](https://www.zotero.org/google-docs/?RX6wnm)). In a pioneer study tracking opioid consumption in two Midwestern cities, Gushgari et al. (2019) found that opioid levels in wastewater were able to accurately predict the amount of overdoses and overdose-deaths, which demonstrates the predictive power of wastewater-based data. Emergency Medical Services (EMS) data have also been used to monitor opioid overdoses, as EMS personnel are often among the first responders to overdose incidents. Rapid response from EMS personnel is critical as opioid overdoses limit oxygen flow to the brain, and brain damage can occur within 3-6 minutes from oxygen deprivation ([Winstanley et al., 2021](https://www.zotero.org/google-docs/?uLKi0Y)). In a retroactive analysis conducted in Virginia, researchers found that it took 17 minutes from first receipt of an opioid related EMS call to administration of naloxone (a common opioid antagonist medication) ([Ornato et al., 2023](https://www.zotero.org/google-docs/?PQe3ps)). To reduce EMS personnel response times would mean to reduce opioid related fatalities.
 
 The focus of this study is on improving Tempe’s “Ending Opioid Overdose Performance Metrics” found on their performance dashboard. The metrics are reducing fatal opioid overdoses from 108 to 0 and non-fatal opioid overdoses from 442 to 0 in alignment with the city’s values of quality, integrity, and diversity. Specific objectives include i) using the level of opioids in the wastewater to predict the amount of drug-related EMS calls in a specific area and ii) conducting sensitivity analyses to determine whether results change based on the split of the data. If the amount of opioids in wastewater predicts the amount of EMS calls, then researchers can work with emergency workers to reduce response times by preparing workers if they find significant levels of opioids in wastewater.
 
-# 2. Data
+# Methods
+
+## Data
+
+The data was sourced from two locations: the Tempe Data website on the Biomarker Opioids (open data) webpage (https://data.tempe.gov/datasets/8d7952f468e245cbbafb05f4ee3cf354/explore?location=-0.000000%2C0.000000%2C0.00) and the 2026 Data4Good Analytics Competition Kaggle (https://www.kaggle.com/competitions/2026-data-4-good-analytics-competition). Opioid concentrations were collected from 2022 to 2026 and EMS call data was available from 2022 to 2025 with two separate datasets containing calls from 2022-2024 and calls from 2025. **We chose to pilot this study from 2024 to 2025, should we include this??**. 
 
 ```{r data-summary}
 md <- out("data", "processed", "model_data_lagged.rds")
 ```
 
-We matched drug-related calls for service to Tempe's wastewater collection areas
-by location and week. The modeling data has `r length(unique(md$matched_area))`
-areas and `r length(unique(md$opioid_date))` weeks
-(`r format(min(md$opioid_date), "%b %d, %Y")` to
-`r format(max(md$opioid_date), "%b %d, %Y")`), with
-`r sum(md$total_EMS_calls)` calls in total. Wastewater levels for five drugs
-(codeine, fentanyl, norfentanyl, noroxycodone, oxycodone) were log-transformed
-and lagged 0 to 4 weeks within each area.
+We matched drug-related emergency service calls to Tempe's wastewater collection areas
+by location and week. First we filtered the EMS call records to the appropriate time period using `OccurrenceYear` and `OccurrenceMonth` and the appropriate call type to the "Drugs/Alcohol" group under the `InitialCaseType` variable. The two filtered EMS datasets were then merged using full_join into a single calls dataset.
 
-# 3. Exploratory analysis
+For the wastewater dataset, records were restricted from 2024 and 2025 to match the EMS calls timepoints and the `week_start_date` variable was converted into a standardized date format, from which the year, month, and day of the week start were extracted.
 
-## Where the calls are
+We then converted EMS call timestamps to local time in Tempe Arizona. Since we only had week level data available from the wastewater dataset, we had to convert the calls dataset to a similar metric. Each EMS call then assigned to its corresponding calendar week, with Monday designated as the start of each week. The year, month, and day of the corresponding Monday were extracted to establish a common link across both datasets.
+
+For the location linkage, we matched individual EMS call locations to corresponding wastewater collection areas. Geographic boundaries of the wastewater collection areas were obtained from the City of Tempe's ArcGIS database in GeoJSON format ("https://services.arcgis.com/lQySeXwbBg53XWDi/",
+  "ArcGIS/rest/services/",
+  "Wastewater_Study_Areas_Update_0612/",
+  "FeatureServer/0/query?",
+  "where=1%3D1&outFields=*&outSR=4326&f=geojson"). EMS call locations were converted from latitude and longitude coordinates into spatial point objects using the sf package in R, excluding records lacking valid coordinates. A point-in-polygon spatial join was performed to determine which wastewater collection area contained each EMS call location. The assigned collection areas were then merged back into the original EMS dataset using latitude and longitude coordinates. Finally, collection area names were standardized across the wastewater and EMS datasets to help with the final merging. 
+  
+After establishing the two linkage variables, we merged the calls dataset with the opioid wastewater dataset using full_join(). We also converted any values in the `pnml` (i.e., the wastewater concentration variable) that were less than or equal to -1000 to NA values as it is impossible to measure negative concentrations. Finally, we exported the cleaned dataset to a shared location on GitHub.
+  
+  
+The modeling data has `r length(unique(md$matched_area))` areas and `r length(unique(md$opioid_date))` weeks (`r format(min(md$opioid_date), "%b %d, %Y")` to `r format(max(md$opioid_date), "%b %d, %Y")`), with `r sum(md$total_EMS_calls)` calls in total. Wastewater levels for five drugs (codeine, fentanyl, norfentanyl, noroxycodone, oxycodone) were log-transformed as the `pnml` values were strongly right skewed and lagged 0 to 4 weeks within each area.
+
+## Model 
+
+
+
+
+# Results
+
+## Call Characteristics
 
 ```{r fig-map, fig.cap="Unique calls by census tract, with the wastewater catchment areas."}
 fig("cat_map_tracts_and_areas.png")
@@ -77,8 +95,6 @@ The variance-to-mean ratio was 1.14 to 1.81, so the counts are mildly
 overdispersed. About 78% of calls were community generated and 22% were started
 by officers.
 
-## Calls over time
-
 ```{r fig-time, fig.cap="Weekly calls over time in each area."}
 fig("bivariate_p5.png")
 ```
@@ -91,9 +107,9 @@ Calls per week fell from 19.3 (June to December 2024) to 12.7 (2025). Areas 1 an
 2 peak in August and September and are lowest in April. The data covers 83 weeks,
 less than two yearly cycles, so a yearly seasonal term could not be estimated.
 Most calls happen between about 10 AM and 5 PM, but the models use weekly
-totals, so time of day is not used further.
+totals, so time of day is not used further. There is also geographic heterogeneity where areas 1 and 2 have consistently higher weekly EMS call amounts compared to other areas. Areas 1 and 2 also have greater week to week variability while other areas tend to see fewer than 5 calls per week. A potential concern for our time-series analysis is that Areas 4 and 5 frequently have weeks where there are no recorded EMS calls. This supports our decision to also explore a count-based Poisson/Negative Binomial model in addition to ARIMA and ARIMAX models. Finally, there are some changes in the average number of weekly EMS calls over time, particularly in Areas 1 and 2, which require further investigation for non-stationarity before fitting the time-series models
 
-## Wastewater drug levels
+## Opioid Concentration in Wastewater
 
 ```{r fig-pnml, out.width="85%", fig.cap="Wastewater drug levels, raw (left) and on the log scale (right), one value per sample."}
 fig("cont_pnml_raw_vs_log.png")
@@ -111,24 +127,19 @@ fig("cat_pct_missing_by_drug.png", "cat_logpnml_by_drug.png")
 fig("bivariate_p6.png")
 ```
 
-Heroin and 6-acetylmorphine were missing in almost all samples and xylazine in
-about 87%, so these three were dropped. The five drugs used (codeine, fentanyl,
-norfentanyl, noroxycodone, oxycodone) were missing in only 7 to 11% of samples.
-Drug levels differ a lot between areas but change little from week to week.
+Heroin and 6-acetylmorphine were missing in almost all samples while xylazine concentrations were missing in approximately 87% of samples, so we excluded these drugs in our analyses. The five biomarkers used (codeine, fentanyl, norfentanyl, noroxycodone, oxycodone) were missing in only 7 to 11% of samples. Wastewater opioid concentrations had great geographic heterogenity, with Area 5 generally exhibiting lower concentrations and Area 1 exhibiting relatively higher concentrations across several biomarkers. Additionally, the trends for fentanyl and norfentyl as well as ocycodone and noroxycodone appear visually similar, which suggests potential correlation between these biomarkers. These associations warrant further investigations due to multicollinearity concerns if these biomarkers are in the same model. The marked differences between the areas supports our decision to develop separate time-series models for each area.
 
-## A first look at drugs and calls
+## Associations between Calls and Opioid Concentrations
 
 ```{r fig-scatter, fig.cap="Weekly calls against log drug level, all areas pooled, with Spearman correlations."}
 fig("bivariate_p3.png")
 ```
 
-When all areas are pooled, higher drug levels go with more calls
-(Spearman rho 0.13 to 0.38 for the five drugs used). This mostly reflects differences **between** areas:
-busier areas also have higher drug levels. It does not show that a rise in drug
-levels in one area is followed by more calls there, which is what an early
-warning needs. Sections 4 to 6 test that question within each area.
+When all areas are pooled, biomarker concentrations have a positive relationship with EMS calls (Spearman $\rho$ ranges from 0.13 to 0.38 for the five biomarkers included in analyses). All relationships are statistically significant (*p* < 0.05), but these relationships were relatively weak to moderate. Fentanyl exhibited the strongest correlation ($\rho$ = 0.38), followed by norfentanyl ($\rho$ = 0.32), while codeine exhibited the weakest correlation ($\rho$ = 0.13). These association may reflect geographic differences **between** collection areas areas where busier areas also have higher biomarker concentrations. However, these association do not show whether a rise in biomarker concentrations in wastewater in one area is followed by an increase in EMS calls, which is what an early warning system requires. We therefore test this relationship in our primary analyses.
 
-# 4. Lag selection
+## Primary Analyses
+
+### Lag Selection
 
 ```{r fig-lags, out.width="49%", fig.show="hold", fig.cap="Correlation between drug level and calls 0 to 4 weeks later, within each area: prewhitened (left) and direct (right)."}
 fig("lag_heat_prewhitened.png", "lag_heat_direct.png")
@@ -137,7 +148,7 @@ fig("lag_heat_prewhitened.png", "lag_heat_direct.png")
 > **TODO (Kaya):** prewhitened cross-correlations and the simulation study.
 > Main point: no lag was consistent across areas, so lags 0 to 4 were all passed on.
 
-# 5. ARIMA and ARIMAX models
+### ARIMA and ARIMAX models
 
 ```{r specs}
 specs <- out("analysis", "model_specifications.csv")
@@ -200,7 +211,7 @@ ggplot(of, aes(Week)) +
 > **TODO (Emily):** interpretation of the coefficients and residual checks, and why
 > ARIMAX had lower AICc than ARIMA in every area.
 
-# 6. Forecast evaluation and count models
+### Forecast evaluation and count models
 
 ```{r final-table}
 ft <- out("outputs", "final_comparison_table.csv")
@@ -225,13 +236,15 @@ did no better than predicting the training mean
 Wastewater lowered forecast error only in Areas 2 and 6, and no improvement was
 statistically meaningful.
 
-# 7. Conclusion and limitations
+# Conclusion 
 
 > **TODO (Emily):** In this data, wastewater drug levels did not work as an early
 > warning: most associations were negative, no lag was consistent, and forecasts
 > did not improve. Limitations: about 1.6 years of data, 12 test weeks, small
 > counts, filled-in wastewater weeks, and an outcome (police drug calls) that may
 > not reflect overdoses.
+
+# References
 
 # Appendix
 
