@@ -145,21 +145,19 @@ When all areas are pooled, biomarker concentrations have a positive relationship
 
 ## Primary Analyses
 
-### Lag Selection
+### Lag Selection and Simulation
 
 ```{r fig-lags, out.width="49%", fig.show="hold", fig.cap="Correlation between drug level and calls 0 to 4 weeks later, within each area: prewhitened (left) and direct (right)."}
 fig("lag_heat_prewhitened.png", "lag_heat_direct.png")
 ```
 
-The prewhitening analysis produced results for 27 of the 35 area-biomarker combinations due to insufficient consecutive observations for the remaining combinations. Overall, most correlations were weak, with no consistent lag pattern across areas and biomarkers. The strongest positive correlation was for noroxycodone in Area 1 at lag 1 (0.42 direct; 0.53 prewhitened), although this was based on only 24 observations. Other notable findings included a positive oxycodone correlation in Area 7 at lag 4 (approximately 0.25) and a negative fentanyl correlation in Area 6 at lag 3 (-0.42 direct; -0.36 prewhitened).
-
-#### Simulation Study
+The prewhitening analysis produced results for 27 of the 35 area-biomarker combinations due to insufficient consecutive observations for the remaining combinations. Overall, most correlations were weak, with no consistent lag pattern across areas and biomarkers. The strongest positive correlation was for noroxycodone in Area 1 at lag 1 (0.42 direct; 0.53 prewhitened), although this was based on only 24 observations. Other notable findings included a weak positive oxycodone correlation in Area 7 at lag 4 (approximately 0.25) and a negative fentanyl correlation in Area 6 at lag 3 (-0.42 direct; -0.36 prewhitened). Since there was no consistent lag across areas and biomarkers, we carried all five candidate lags (0–4 weeks) forward into the modeling stage.
 
 ```{r fig-simulation, fig.cap="Percentage of simulations correctly identifying the true lag of 2 weeks, by effect size and wastewater autocorrelation."}
 fig("simulation_plot.png")
 ```
 
-When there was no relationship ($\beta=0$), both methods identified the correct lag approximately 20% of the time, which is expected by chance across five possible lags. Accuracy improved as the relationship became stronger and autocorrelation decreased. For the strongest effect ($\beta=0.4$), accuracy was 82–89% with higher autocorrelation and 98–99% with lower autocorrelation. Overall, the two methods performed similarly, and prewhitening did not consistently improve lag selection. This suggests that identifying a single lag can be difficult when the relationship is weak or wastewater measurements are highly autocorrelated.
+When there was no relationship ($\beta=0$), both methods identified the correct lag approximately 20% of the time, which is expected by chance across five possible lags. Accuracy improved as the relationship became stronger and autocorrelation decreased. For the strongest effect ($\beta=0.4$), accuracy was 82–89% with higher autocorrelation and 98–99% with lower autocorrelation. Overall, the two methods performed similarly, and prewhitening did not consistently improve lag selection. This suggests that identifying a single lag can be difficult when the relationship is weak or wastewater measurements are highly autocorrelated. Since the real-world data also showed mostly weak correlations, the simulation results suggest that selecting a single lag from these data would be unreliable. This supports our conclusion of carrying the full 0-4 week lag range into model fitting.
 
 ### ARIMA and ARIMAX models
 
