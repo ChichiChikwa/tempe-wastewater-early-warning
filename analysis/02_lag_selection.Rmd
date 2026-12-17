@@ -950,6 +950,61 @@ task7_results
 To check that our methods can recover a known lag, we simulated wastewater as an AR(1) series (n = 50 weeks) with EMS counts generated from Poisson draws depending on wastewater two weeks earlier, and recorded how often each method picked lag 2 (500 simulations per setting). With no relationship, both methods picked lag 2 at about the chance rate of 20% (17-23%). With a weak effect, recovery was 46-54% for persistent wastewater (phi = 0.8) and 72-76% for less persistent wastewater (phi = 0.3); with a moderate effect it was 82-89% and 98-99%. The direct and prewhitened methods performed similarly. These results mean the approach can identify a true lag when the signal is moderate, but that with weak signals and short, persistent series a single best lag is unreliable. Our real-data lags should therefore be treated as exploratory, and lags that appear under both methods carry more weight.
 
 ```{r}
+# Colors from presentation
+olive <- "#5D624A"
+taupe <- "#A89583"
+cream <- "#F5EFE7"
+dark <- "#514A43"
+
+# Plot simulation results
+par(mfrow = c(1, 2), mar = c(5, 4, 3, 1),
+    bg = cream, fg = dark,
+    col.axis = dark, col.lab = dark, col.main = dark)
+
+for (p in c(0.8, 0.3)) {
+
+  results <- task7_results[task7_results$Phi == p, ]
+
+  bp <- barplot(
+    rbind(results$Direct_found_lag2,
+          results$Prewhite_found_lag2) * 100,
+    beside = TRUE,
+    col = c(olive, taupe),
+    ylim = c(0, 100),
+    ylab = "Correct lag identification (%)",
+    xlab = expression(beta),
+    main = bquote(phi == .(p)),
+    border = NA,
+    axes = FALSE
+  )
+
+  axis(2, at = seq(0, 100, 20), las = 1)
+  axis(1, at = colMeans(bp), labels = results$Beta)
+
+  abline(h = 20, lty = 2, col = dark)
+  box(col = taupe)
+}
+
+legend("topleft",
+       legend = c("Direct", "Prewhitened"),
+       fill = c(olive, taupe),
+       bty = "n",
+       cex = 0.9)
+
+par(mfrow = c(1, 1))
+
+# save simulation plot for the report
+fig_dir <- here("outputs", "figures")
+dir.create(fig_dir, recursive = TRUE, showWarnings = FALSE)
+
+png(file.path(fig_dir, "simulation_plot.png"),
+    width = 9, height = 5, units = "in", res = 200)
+```
+
+
+
+
+```{r}
 # ---- Task 8: candidate lags ----
 comparison <- merge(
   task5_results[, c("Area", "Drug", "Observations", "AR_order",
