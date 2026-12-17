@@ -1061,6 +1061,21 @@ print(task8_candidates, digits = 2, row.names = FALSE)
 
 # how many area-drug pairs got each rating, by drug
 table(comparison$Drug, comparison$Evidence)
+
+# save shortened candidate-lag table for final report
+task8_report <- task8_candidates[, c(
+  "Drug", "Area", "Best_lag_T5",
+  "Correlation_T5", "Correlation_T6", "Evidence"
+)]
+
+names(task8_report) <- c(
+  "Drug", "Area", "Prewhitened Lag",
+  "Prewhitened Correlation", "Direct Correlation", "Evidence"
+)
+
+write.csv(task8_report,
+          here("outputs", "task8_candidates.csv"),
+          row.names = FALSE)
 ```
 Candidate lags were selected using three criteria: the same best lag in the direct and prewhitened analyses, a correlation outside the approximate noise band in both, and a positive sign. Two combinations met all three (Area 1 noroxycodone, lag 1; Area 7 oxycodone, lag 4) and one met the first two but was negative (Area 6 fentanyl, lag 3). Given the number of tests and the simulation results, we treat these as exploratory and pass the full 0-4 week range to the modeling stage.
 
