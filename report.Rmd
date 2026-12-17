@@ -145,8 +145,36 @@ When all areas are pooled, biomarker concentrations have a positive relationship
 fig("lag_heat_prewhitened.png", "lag_heat_direct.png")
 ```
 
-> **TODO (Kaya):** prewhitened cross-correlations and the simulation study.
-> Main point: no lag was consistent across areas, so lags 0 to 4 were all passed on.
+To determine whether wastewater concentrations were associated with future EMS calls, we examined cross-correlations at lags of 0 to 4 weeks separately for each area and biomarker. A positive lag means that wastewater concentrations are associated with EMS calls in a later week. We used two approaches: direct cross-correlations and prewhitened cross-correlations. For prewhitening, we fitted an autoregressive (AR) model to each wastewater series and applied the same filtering procedure to both the wastewater and EMS series before calculating the cross-correlations. This helps account for autocorrelation in the time series, which can otherwise produce correlations that reflect shared time patterns rather than a lead-lag relationship.
+
+The prewhitening analysis produced results for 27 of the 35 area-biomarker combinations. The remaining combinations did not have enough consecutive wastewater observations. Overall, most correlations were relatively weak, and neither heatmap showed a consistent pattern at any particular lag.
+
+The strongest positive relationship was observed for noroxycodone in Area 1 at lag 1, with correlations of 0.42 using the direct method and 0.53 after prewhitening. However, this result was based on only 24 weeks of observations. Oxycodone in Area 7 also showed a positive correlation at lag 4 (approximately 0.25 with both methods), although it was only slightly outside the approximate noise band. In contrast, fentanyl in Area 6 had a negative correlation at lag 3 using both methods (-0.42 direct and -0.36 prewhitened). The negative association between oxycodone and EMS calls in Area 2 in the direct analysis largely disappeared after prewhitening, suggesting that it may have been driven by a shared trend rather than a lead-lag relationship.
+
+Overall, the results did not identify one consistent lag across areas and biomarkers. We therefore carried forward all five candidate lags (0–4 weeks) into the modeling stage rather than selecting a single lag for each area and biomarker.
+
+#### Simulation Study
+
+We also conducted a simulation study to evaluate how well the direct and prewhitened methods could identify a known time delay. We generated wastewater measurements for 50 weeks using an AR(1) process, considering two levels of autocorrelation ($\phi = 0.8$ and $\phi = 0.3$). EMS counts were generated from a Poisson distribution, with their expected values depending on wastewater concentrations from two weeks earlier. Therefore, the true lag was always 2 weeks.
+
+We considered three effect sizes ($\beta = 0$, $0.2$, and $0.4$), where $\beta = 0$ represented no relationship and larger values represented stronger relationships. For each combination of autocorrelation and effect size, we generated 500 simulated datasets and recorded how often each method correctly identified lag 2 as the lag with the largest absolute cross-correlation.
+
+```{r fig-simulation, fig.cap="Percentage of simulations correctly identifying the true lag of 2 weeks, by effect size and wastewater autocorrelation."}
+fig("simulation_plot.png")
+```
+
+When there was no relationship ($\beta = 0$), both methods selected the correct lag approximately 20% of the time, which is what we would expect by chance when considering five possible lags. When the relationship was weak ($\beta = 0.2$), the methods identified the correct lag 46–54% of the time with higher autocorrelation ($\phi = 0.8$), compared to 72–76% with lower autocorrelation ($\phi = 0.3$). With a stronger relationship ($\beta = 0.4$), both methods performed better, identifying the correct lag 82–89% of the time with higher autocorrelation and 98–99% with lower autocorrelation.
+
+Overall, the direct and prewhitened methods performed similarly, and prewhitening did not consistently improve lag selection. The simulation suggests that both methods can identify a true lag when the relationship is sufficiently strong. However, when the relationship is weak and wastewater measurements are highly autocorrelated, selecting a single lag can be unreliable. This supports treating the observed lagged correlations as exploratory and carrying all five candidate lags into the subsequent modeling stage.
+
+```{r candidate-lags}
+task8_report <- out("outputs", "task8_candidates.csv")
+
+knitr::kable(
+  task8_report,
+  caption = "Candidate lags identified by comparing direct and prewhitened cross-correlations."
+)
+```
 
 ### ARIMA and ARIMAX models
 
