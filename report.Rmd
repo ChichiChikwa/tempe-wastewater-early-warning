@@ -7,6 +7,9 @@ date: "STAT 2560 Final Project, December 2026"
 output: pdf_document
 header-includes:
   - \usepackage{float}
+  - \usepackage{pdfpages}
+bibliography: references.bib
+csl: apa.csl
 ---
 
 ```{r setup, include=FALSE}
@@ -39,15 +42,19 @@ out <- function(...) {
 
 # Introduction
 
-Opioid overdose is a public health epidemic. Across the United States, there were approximately 70,000 drug overdose deaths in 2025 (National Center for Health Statistics [NCHS], 2026). While this was a decrease from the estimated amount in 2024, some states, including Arizona, saw increases of 10% or more (NCHS, 2026). This project focuses on Tempe, Arizona, whose fatal overdose rate increased by 25% and was higher than Mariposa County levels between 2019 and 2023 (City of Tempe, 2024). Additionally, most of these fatal overdoses are associated with opioids, particularly fentanyl. Tempe has been a pioneer in using data for opioid prevention and response. It was the first city in the United States to use wastewater data to guide opioid services (City of Tempe, 2024). Wastewater-based epidemiology is not a new technique but has not been utilized in research in the opioid crisis. It has been most commonly used in detecting infectious diseases, first emerging during the COVID-19 pandemic ([National Academies of Sciences et al., 2023](https://www.zotero.org/google-docs/?RX6wnm)). In a pioneer study tracking opioid consumption in two Midwestern cities, Gushgari et al. (2019) found that opioid levels in wastewater were able to accurately predict the amount of overdoses and overdose-deaths, which demonstrates the predictive power of wastewater-based data. Emergency Medical Services (EMS) data have also been used to monitor opioid overdoses, as EMS personnel are often among the first responders to overdose incidents. Rapid response from EMS personnel is critical as opioid overdoses limit oxygen flow to the brain, and brain damage can occur within 3-6 minutes from oxygen deprivation ([Winstanley et al., 2021](https://www.zotero.org/google-docs/?uLKi0Y)). In a retroactive analysis conducted in Virginia, researchers found that it took 17 minutes from first receipt of an opioid related EMS call to administration of naloxone (a common opioid antagonist medication) ([Ornato et al., 2023](https://www.zotero.org/google-docs/?PQe3ps)). To reduce EMS personnel response times would mean to reduce opioid related fatalities.
+Opioid overdose is a public health epidemic. Across the United States, there were approximately 70,000 drug overdose deaths in 2025 [@cdc_us_2026]. While this was a decrease from the estimated amount in 2024, some states, including Arizona, saw increases of 10% or more [@cdc_us_2026]. This project focuses on Tempe, Arizona, whose fatal overdose rate increased by 25% and was higher than Mariposa County levels between 2019 and 2023 [@city_of_tempe_opioid_nodate]. Additionally, most of these fatal overdoses are associated with opioids, particularly fentanyl. Tempe has been a pioneer in using data for opioid prevention and response. It was the first city in the United States to use wastewater data to guide opioid services [@city_of_tempe_opioid_nodate]. Wastewater-based epidemiology is not a new technique but has not been utilized in research in the opioid crisis. It has been most commonly used in detecting infectious diseases, first emerging during the COVID-19 pandemic [@national_academies_of_sciences_introduction_2023]. In a pioneer study tracking opioid consumption in two Midwestern cities, Gushgari et al. (2019) found that opioid levels in wastewater were able to accurately predict the amount of overdoses and overdose-deaths, which demonstrates the predictive power of wastewater-based data. Emergency Medical Services (EMS) data have also been used to monitor opioid overdoses, as EMS personnel are often among the first responders to overdose incidents. Rapid response from EMS personnel is critical as opioid overdoses limit oxygen flow to the brain, and brain damage can occur within 3-6 minutes from oxygen deprivation [@winstanley_neurocognitive_2021]. In a retroactive analysis conducted in Virginia, researchers found that it took 17 minutes from first receipt of an opioid related EMS call to administration of naloxone (a common opioid antagonist medication) [@ornato_importance_2023]. To reduce EMS personnel response times would mean to reduce opioid related fatalities.
 
-The focus of this study is on improving Tempe’s “Ending Opioid Overdose Performance Metrics” found on their performance dashboard. The metrics are reducing fatal opioid overdoses from 108 to 0 and non-fatal opioid overdoses from 442 to 0 in alignment with the city’s values of quality, integrity, and diversity. Specific objectives include i) using the level of opioids in the wastewater to predict the amount of drug-related EMS calls in a specific area and ii) conducting sensitivity analyses to determine whether results change based on the split of the data. If the amount of opioids in wastewater predicts the amount of EMS calls, then researchers can work with emergency workers to reduce response times by preparing workers if they find significant levels of opioids in wastewater.
+The focus of this study is to use wastewater opioid concentrations to predict future weekly drug-related EMS calls. Our primary research question is whether incorporating wastewater opioid concentrations improves the prediction of weekly drug-related EMS calls beyond predictions based solely on historical call counts.
+
+Specific objectives include i) identifying the optimal temporal lags between wastewater opioid concentrations and drug-related EMS calls within each collection area, ii) developing and comparing baseline ARIMA, single-biomarker ARIMAX, and multiple-biomarker ARIMAX models to identify the best-fitting model for each area, and iii) evaluating out-of-sample forecasting performance to determine whether incorporating wastewater opioid concentrations improves predictions of weekly drug-related EMS calls beyond those based solely on historical call counts. As a supplementary analysis, we also compare the predictive performance of count-based models to time-series models to determine whether accounting for the discrete nature of call counts improves forecasting.
+
+This project works towards achieving Tempe’s goals of reducing fatal opioid overdoses from 108 to zero. If wastewater opioid concentrations provide reliable predictive information about future drug-related EMS calls, wastewater surveillance could serve as an early warning system, allowing emergency response personnel to prepare for anticipated increases in demand. Such preparedness could potentially reduce emergency response times and improve health outcomes after an overdose.
 
 # Methods
 
-## Data
+## Data and Data Preprocessing
 
-The data was sourced from two locations: the Tempe Data website on the Biomarker Opioids (open data) webpage (https://data.tempe.gov/datasets/8d7952f468e245cbbafb05f4ee3cf354/explore?location=-0.000000%2C0.000000%2C0.00) and the 2026 Data4Good Analytics Competition Kaggle (https://www.kaggle.com/competitions/2026-data-4-good-analytics-competition). Opioid concentrations were collected from 2022 to 2026 and EMS call data was available from 2022 to 2025 with two separate datasets containing calls from 2022-2024 and calls from 2025. **We chose to pilot this study from 2024 to 2025, should we include this??**. 
+The data was sourced from two locations: the Tempe Data website on the Biomarker Opioids (open data) webpage [@city_of_tempe_biomarker_2026] and the 2026 Data4Good Analytics Competition Kaggle [@city_of_tempe_provisional_2026_2026]. Opioid concentrations were collected from 2022 to 2026 and EMS call data was available from 2022 to 2025 with two separate datasets containing calls from 2022-2024 and calls from 2025. **We chose to pilot this study from 2024 to 2025, should we include this??**. 
 
 ```{r data-summary}
 md <- out("data", "processed", "model_data_lagged.rds")
@@ -60,25 +67,16 @@ For the wastewater dataset, records were restricted from 2024 and 2025 to match 
 
 We then converted EMS call timestamps to local time in Tempe Arizona. Since we only had week level data available from the wastewater dataset, we had to convert the calls dataset to a similar metric. Each EMS call then assigned to its corresponding calendar week, with Monday designated as the start of each week. The year, month, and day of the corresponding Monday were extracted to establish a common link across both datasets.
 
-For the location linkage, we matched individual EMS call locations to corresponding wastewater collection areas. Geographic boundaries of the wastewater collection areas were obtained from the City of Tempe's ArcGIS database in GeoJSON format ("https://services.arcgis.com/lQySeXwbBg53XWDi/",
-  "ArcGIS/rest/services/",
-  "Wastewater_Study_Areas_Update_0612/",
-  "FeatureServer/0/query?",
-  "where=1%3D1&outFields=*&outSR=4326&f=geojson"). EMS call locations were converted from latitude and longitude coordinates into spatial point objects using the sf package in R, excluding records lacking valid coordinates. A point-in-polygon spatial join was performed to determine which wastewater collection area contained each EMS call location. The assigned collection areas were then merged back into the original EMS dataset using latitude and longitude coordinates. Finally, collection area names were standardized across the wastewater and EMS datasets to help with the final merging. 
+For the location linkage, we matched individual EMS call locations to corresponding wastewater collection areas. Geographic boundaries of the wastewater collection areas were obtained from the City of Tempe's ArcGIS database in GeoJSON format [@city_of_tempe_wastewater_2021]. EMS call locations were converted from latitude and longitude coordinates into spatial point objects using the sf package in R, excluding records lacking valid coordinates. A point-in-polygon spatial join was performed to determine which wastewater collection area contained each EMS call location. The assigned collection areas were then merged back into the original EMS dataset using latitude and longitude coordinates. Finally, collection area names were standardized across the wastewater and EMS datasets to help with the final merging. 
   
-After establishing the two linkage variables, we merged the calls dataset with the opioid wastewater dataset using full_join(). We also converted any values in the `pnml` (i.e., the wastewater concentration variable) that were less than or equal to -1000 to NA values as it is impossible to measure negative concentrations. Finally, we exported the cleaned dataset to a shared location on GitHub.
+After establishing the two linkage variables, we merged the calls dataset with the opioid wastewater dataset using `full_join()`. We also converted any values in the `pnml` (i.e., the wastewater concentration variable) that were less than or equal to -1000 to NA values as it is impossible to measure negative concentrations. Finally, we exported the cleaned dataset to a shared location on GitHub.
   
   
-The modeling data has `r length(unique(md$matched_area))` areas and `r length(unique(md$opioid_date))` weeks (`r format(min(md$opioid_date), "%b %d, %Y")` to `r format(max(md$opioid_date), "%b %d, %Y")`), with `r sum(md$total_EMS_calls)` calls in total. Wastewater levels for five drugs (codeine, fentanyl, norfentanyl, noroxycodone, oxycodone) were log-transformed as the `pnml` values were strongly right skewed and lagged 0 to 4 weeks within each area.
+The subsequent modeling data has `r length(unique(md$matched_area))` areas and `r length(unique(md$opioid_date))` weeks (`r format(min(md$opioid_date), "%b %d, %Y")` to `r format(max(md$opioid_date), "%b %d, %Y")`), with `r sum(md$total_EMS_calls)` calls in total. Wastewater levels for five drugs (codeine, fentanyl, norfentanyl, noroxycodone, oxycodone) were log-transformed as the `pnml` values were strongly right skewed and lagged 0 to 4 weeks within each area.
 
-## Model 
+## Exploratory Data Analysis
 
-
-
-
-# Results
-
-## Call Characteristics
+### Call Characteristics
 
 ```{r fig-map, fig.cap="Unique calls by census tract, with the wastewater catchment areas."}
 fig("cat_map_tracts_and_areas.png")
@@ -109,7 +107,7 @@ less than two yearly cycles, so a yearly seasonal term could not be estimated.
 Most calls happen between about 10 AM and 5 PM, but the models use weekly
 totals, so time of day is not used further. There is also geographic heterogeneity where areas 1 and 2 have consistently higher weekly EMS call amounts compared to other areas. Areas 1 and 2 also have greater week to week variability while other areas tend to see fewer than 5 calls per week. A potential concern for our time-series analysis is that Areas 4 and 5 frequently have weeks where there are no recorded EMS calls. This supports our decision to also explore a count-based Poisson/Negative Binomial model in addition to ARIMA and ARIMAX models. Finally, there are some changes in the average number of weekly EMS calls over time, particularly in Areas 1 and 2, which require further investigation for non-stationarity before fitting the time-series models
 
-## Opioid Concentration in Wastewater
+### Opioid Concentration in Wastewater
 
 ```{r fig-pnml, out.width="85%", fig.cap="Wastewater drug levels, raw (left) and on the log scale (right), one value per sample."}
 fig("cont_pnml_raw_vs_log.png")
@@ -129,13 +127,38 @@ fig("bivariate_p6.png")
 
 Heroin and 6-acetylmorphine were missing in almost all samples while xylazine concentrations were missing in approximately 87% of samples, so we excluded these drugs in our analyses. The five biomarkers used (codeine, fentanyl, norfentanyl, noroxycodone, oxycodone) were missing in only 7 to 11% of samples. Wastewater opioid concentrations had great geographic heterogenity, with Area 5 generally exhibiting lower concentrations and Area 1 exhibiting relatively higher concentrations across several biomarkers. Additionally, the trends for fentanyl and norfentyl as well as ocycodone and noroxycodone appear visually similar, which suggests potential correlation between these biomarkers. These associations warrant further investigations due to multicollinearity concerns if these biomarkers are in the same model. The marked differences between the areas supports our decision to develop separate time-series models for each area.
 
-## Associations between Calls and Opioid Concentrations
+### Associations between Calls and Opioid Concentrations
 
 ```{r fig-scatter, fig.cap="Weekly calls against log drug level, all areas pooled, with Spearman correlations."}
 fig("bivariate_p3.png")
 ```
 
 When all areas are pooled, biomarker concentrations have a positive relationship with EMS calls (Spearman $\rho$ ranges from 0.13 to 0.38 for the five biomarkers included in analyses). All relationships are statistically significant (*p* < 0.05), but these relationships were relatively weak to moderate. Fentanyl exhibited the strongest correlation ($\rho$ = 0.38), followed by norfentanyl ($\rho$ = 0.32), while codeine exhibited the weakest correlation ($\rho$ = 0.13). These association may reflect geographic differences **between** collection areas areas where busier areas also have higher biomarker concentrations. However, these association do not show whether a rise in biomarker concentrations in wastewater in one area is followed by an increase in EMS calls, which is what an early warning system requires. We therefore test this relationship in our primary analyses.
+
+## Model 
+
+Given our objective of forecasting weekly EMS calls using wastewater opioid concentrations and the temporal nature of both datasets, we considered fitting an autoregressive integrated moving average model with exogenous variables (ARIMAX), an extension of the autoregressive integrated moving average (ARIMA) model. A standard ARIMA model uses past observations (autoregressive component) and previous prediction errors (moving average component) to predict current values, incorporating differencing when the data displays non-stationarity [@wagner_using_2023]. In a previous study comparing different modeling techniques to predict ambulance call demand, ARIMA demonstrated the best forecasting performance for weekly call volumes [@al-azzani_empirical_2021], making this a good model to consider for our aims. Unlike standard ARIMA, ARIMAX allows external predictors to be incorporated into the forecasting model [@artley_time_2022]. In this study, lagged wastewater opioid concentrations serves as an external predictor of EMS calls to evaluate whether they improve predictions beyond historical EMS counts.
+
+The common study period was defined as June 3, 2024, through December 29, 2025, corresponding to the wastewater monitoring period and spanning 83 consecutive calendar weeks. The data were chronologically divided into training and testing sets using an approximately 85/15 split given the relatively short time-series, with the final 12 weeks reserved for out-of-sample forecasting evaluation [@hyndman_forecasting_2021]. Separate time-series models were developed for each collection area considering the geographic heterogeneity in both wastewater opioid concentrations and EMS call counts observed in our exploratory analyses. Within each collection area, all candidate models were fitted using the same set of training observations to ensure that Akaike Information Criterion (AICc) values were directly comparable across models. AICc was used to compare models as it balances goodness of fit and model complexity while accounting for relatively small sample sizes [@hurvich_regression_1989]. The resulting training sample consisted of 455 weekly observations across the seven collection areas. Most areas had 67 observations, with the exception of Areas 1 and 3, which had 65 and 55 observations, respectively. Both single-biomarker and multiple-biomarker ARIMAX models were developed to assess whether individual biomarkers or combinations of biomarkers provided greater predictive information.
+
+ARIMA models were first fitted to weekly EMS call counts within each collection area to establish baseline models for comparison. Three model orders must be specified when fitting an ARIMA or ARIMAX model: p, d, and q, representing the autoregressive order, differencing order, and moving average order, respectively.
+
+To determine the appropriate differencing order (d), stationarity was assessed through visual inspection of the time-series, autocorrelation function (ACF), and partial autocorrelation function (PACF) plots, alongside the Augmented Dickey–Fuller (ADF) and Kwiatkowski–Phillips–Schmidt–Shin (KPSS) tests. The `ndiffs()` function in R was also used to estimate the number of differences required to achieve stationarity. These procedures were used to determine the minimum differencing order necessary to achieve stationarity while avoiding over-differencing, which can negatively affect forecasting performance [@hyndman_automatic_2008].
+
+After determining the appropriate differencing order, the `auto.arima()` function from the forecast package in R was used to select the autoregressive (p) and moving average (q) orders [@hyndman_automatic_2008]. The function evaluated candidate models using the AICc, selecting the model with the lowest AICc. Stepwise selection and likelihood approximation were set to FALSE to ensure a more comprehensive search of candidate models given the short time-series. Seasonal components were not considered given the data only spanned approximately two yearly cycles. 
+
+ARIMAX models were fitted following the same procedure as the baseline ARIMA models, using the previously determined differencing order and the `auto.arima()` function to select the autoregressive and moving average orders. Single-biomarker ARIMAX models were first fitted using individual lagged wastewater biomarker concentrations as external predictors. The best-performing biomarker–lag combinations were identified within each collection area based on the lowest AICc.
+
+Prior to fitting multiple-biomarker ARIMAX models, potential multicollinearity among the selected lagged predictors was assessed using Spearman's rank correlation coefficient ($\rho$) as it does not require normally distributed variables and is more appropriate for nonlinear relationships. For pairs of highly correlated predictors (|$\rho$| > 0.7), the predictor associated with the lower single-biomarker model AICc was retained. The remaining predictors were subsequently incorporated into multiple-biomarker ARIMAX models for each collection area. After fitting the multiple-biomarker ARIMAX models, potential multicollinearity among the retained predictors was further assessed using variance inflation factors (VIFs), which account for linear relationships among multiple predictors that may not be detected through pairwise correlation analysis. VIF values greater than 5 were considered indicative of moderate to high multicollinearity, while values greater than 10 were considered indicative of severe multicollinearity.
+
+Within each collection area, the baseline ARIMA, best single-biomarker ARIMAX, and multiple-biomarker ARIMAX models were compared using AICc to identify the best-fitting model. Residual diagnostics were then conducted for the best-fitting model in each collection area to assess model assumptions. Residual autocorrelation was assessed using residual ACF plots and the Ljung–Box test, while constant variance and approximate normality were assessed through visual inspection of residual time-series plots and histograms, respectively. Finally, for the best model in each collection area, estimated regression coefficients and corresponding Wald tests were used to assess the direction, magnitude, and statistical significance of the associations between lagged wastewater biomarker concentrations and weekly EMS call counts.
+
+## Computational Implementation and Reproducibility
+
+One computational challenge for model fitting and model selection was the large number of ARIMAX models fitted across the seven areas. A total of 175 single-biomarker ARIMAX models were fitted to evaluate different combinations of biomarker concentrations and temporal lags. Disabling the stepwise search and approximation options in the `auto.arima()` function increased the computational burden but allowed for a more comprehensive model search and more accurate evaluation of model selection criteria. To reduce repetitive code, nested loops were used to automate model fitting across collection areas and biomarker–lag combinations, and fitted models were stored in nested lists to facilitate subsequent model comparisons and residual diagnostics. 
+To facilitate reproducibility, the analyses were conducted using R Markdown and maintained in a shared GitHub repository. Relative file paths were implemented using the `here` package to facilitate execution across different computing environments. Additionally, resulting tables and figures were saved externally and imported into the final report, eliminating the need to repeatedly fit computationally intensive models when generating the report.
+
+# Results
 
 ## Primary Analyses
 
@@ -150,13 +173,50 @@ fig("lag_heat_prewhitened.png", "lag_heat_direct.png")
 
 ### ARIMA and ARIMAX models
 
-```{r specs}
-specs <- out("analysis", "model_specifications.csv")
-if (!is.null(specs))
-knitr::kable(specs[, c("Area", "Baseline_Order", "Single_Predictor", "Single_Order")],
-             col.names = c("Area", "ARIMA order", "Best single drug", "ARIMAX order"),
-             caption = "Models chosen on the training weeks (by AICc)")
+```{r stationarity-results}
+st <- out("outputs", "stationarity_tests.csv")
+
+if (!is.null(st)) {
+  knitr::kable(
+    st,
+    digits = 4,
+    col.names = c("Area", "Observations", 
+                  "ADF p-value", "KPSS p-value",
+                  "d (KPSS)", "d (ADF)"),
+    caption = "Stationarity test results and recommended differencing orders by collection area."
+  )
+}
 ```
+
+```{r fig-stationarity, out.width="100%", fig.cap="Original and first-differenced time series and corresponding autocorrelation functions for Areas 1 and 2."}
+fig("stationarity_comparison.png")
+```
+
+Based on the ACF/PACF plots of the training data present in Appendix A, the stationarity tests results, and the recommended differencing order from `ndiffs()`, we selected a differencing order of zero (d = 0) for all candidate models across Areas 3–7.
+
+Areas 1 and 2 warranted further investigation because the KPSS tests were statistically significant (p = 0.04 and p = 0.01, respectively), indicating sufficient evidence against the null hypothesis of level stationarity. Additionally, the `ndiffs()` function using the KPSS test recommended a differencing order of one, and the ACF plots exhibited persistent positive autocorrelation. The ADF tests were not statistically significant (p = 0.30 and p = 0.18, respectively), indicating insufficient evidence to reject the presence of a unit root. However, `ndiffs()` using the ADF test recommended a differencing order of zero.
+
+To further assess whether differencing was necessary, we compared the original and first-differenced time series and their corresponding ACF plots for Areas 1 and 2. First differences were calculated by subtracting the previous week's EMS call count from the current week's count. Although the original series exhibited positive autocorrelation, neither demonstrated strong visual evidence of a unit root. Furthermore, substantial negative autocorrelation at lag 1 was observed after differencing in both areas, suggesting potential over-differencing. Given these findings and the potential negative effects of unnecessary differencing, we also selected a differencing order of zero for Areas 1 and 2. Therefore, d = 0 was used for all candidate models across the seven collection areas.
+
+
+```{r aicc}
+sel <- out("outputs", "model_aicc_comparison.csv")
+if (!is.null(sel))
+knitr::kable(sel[, c("Area", "Baseline_AICc", "Single_AICc", "Multiple_AICc", "Best_Model")],
+             digits = 1, col.names = c("Area", "ARIMA", "ARIMAX (1 drug)",
+                                       "ARIMAX (several)", "Lowest AICc"),
+             caption = "AICc on the training weeks (lower is better)")
+```
+
+```{r fig-delta, out.width="85%", fig.cap="Change in AICc when one drug at one lag is added to ARIMA (blue = better than ARIMA)."}
+fig("arimax_delta_aicc.png")
+```
+
+The single predictor ARIMAX model was determined to be the best fitting model for each area based on AICc. Relative to the baseline ARIMA models, the selected single-biomarker ARIMAX models reduced AICc by approximately 0.5 to 6.9 across the seven collection areas. The greatest improvement in model fit was observed in Area 6, while only a marginal improvement was observed in Area 1. Incorporating multiple biomarkers did not provide sufficient additional improvement in model fit to justify the increased model complexity. Although the single predictor ARIMAX and multi-predictor ARIMAX had the same AICc for Area 1, the single predictor ARIMAX was chosen for model simplicity.
+
+As illustrated in Figure 11, the relative improvement in model fit varied considerably across biomarkers, temporal lags, and collection areas. Although not all biomarker–lag combinations improved model fit relative to the baseline ARIMA models, fentanyl and norfentanyl concentrations at longer temporal lags demonstrated improvements across several collection areas. These findings further support the use of area-specific models to account for geographic heterogeneity in the relationships between wastewater opioid concentrations and weekly EMS call counts.
+
+Overall, the AICc comparisons suggest that incorporating individual lagged wastewater opioid concentrations provides additional information beyond historical EMS call counts. However, whether these improvements in model fit translate into improved out-of-sample forecasting performance warrants further investigation.
 
 ```{r coefs}
 res <- out("analysis", "arima_arimax_results.rds")
@@ -173,18 +233,8 @@ knitr::kable(coef_tab, digits = 3, row.names = FALSE,
 }
 ```
 
-```{r aicc}
-sel <- out("outputs", "model_aicc_comparison.csv")
-if (!is.null(sel))
-knitr::kable(sel[, c("Area", "Baseline_AICc", "Single_AICc", "Multiple_AICc", "Best_Model")],
-             digits = 1, col.names = c("Area", "ARIMA", "ARIMAX (1 drug)",
-                                       "ARIMAX (several)", "Lowest AICc"),
-             caption = "AICc on the training weeks (lower is better)")
-```
+The estimated coefficients from the selected single-biomarker ARIMAX models further highlight the geographic heterogeneity observed in the exploratory data analysis. Positive associations between lagged wastewater opioid concentrations and weekly EMS call counts were observed in Areas 3, 5, and 7, while negative associations were observed in Areas 1, 2, 4, and 6. These associations were statistically significant in all collection areas except Area 1. Fentanyl and norfentanyl concentrations were the most frequently selected predictors across collection areas. Additionally, the temporal lags of the selected predictors ranged from two to four weeks, with a three-week lag being the most frequently selected.
 
-```{r fig-delta, out.width="85%", fig.cap="Change in AICc when one drug at one lag is added to ARIMA (blue = better than ARIMA)."}
-fig("arimax_delta_aicc.png")
-```
 
 ```{r ljung}
 dg <- out("outputs", "final_model_diagnostics.csv")
@@ -193,6 +243,8 @@ knitr::kable(dg[, c("Area", "Model", "p", "d", "q", "Ljung_Box_p")], digits = 3,
              col.names = c("Area", "Model", "p", "d", "q", "Ljung-Box p"),
              caption = "Final models: residual check (p > 0.05 means no leftover autocorrelation)")
 ```
+
+The Ljung–Box tests indicated insufficient evidence of residual autocorrelation up to the tested lag for the selected models across all seven collection areas (p > 0.05). The residual time-series plots presented in Appendix B show that residuals generally fluctuate around zero without obvious systematic trends or repeating patterns, although area 2 exhibits some changes in residual variability over time while Area 4 has several unusually large residuals. The residual ACF plots further support the Ljung–Box test results, with most autocorrelations falling within the approximate 95% confidence bounds without systematic patterns. Finally, visual inspection of the residual histograms suggests approximate normality in some collection areas, although Areas 4, 5, and 7 display right-skewness. Overall, the residual diagnostics suggest that the selected models adequately capture the temporal dependence in weekly EMS call counts, although there are some concerns regarding residual normality and constant variance, which support our decision to compare the ARIMAX models to count models for forecasting.
 
 ```{r fig-fitted, eval=!is.null(res), fig.height=7, fig.cap="Observed (black) and fitted (blue) weekly calls on the training weeks, final models."}
 of <- do.call(rbind, lapply(names(res$final_models), function(a) {
@@ -208,8 +260,6 @@ ggplot(of, aes(Week)) +
   theme_minimal(base_size = 10)
 ```
 
-> **TODO (Emily):** interpretation of the coefficients and residual checks, and why
-> ARIMAX had lower AICc than ARIMA in every area.
 
 ### Forecast evaluation and count models
 
@@ -238,16 +288,52 @@ statistically meaningful.
 
 # Conclusion 
 
-> **TODO (Emily):** In this data, wastewater drug levels did not work as an early
+
+
+The negative coefficient estimates from Areas 1, 2, 4, and 6 suggest that higher wastewater opioid concentrations do not consistently precede increases in weekly EMS call counts. This raises concerns about the reliability of wastewater opioid concentrations as indicators of subsequent increases in EMS call demand and has implications for the development of an early warning system.
+
+
+> In this data, wastewater drug levels did not work as an early
 > warning: most associations were negative, no lag was consistent, and forecasts
 > did not improve. Limitations: about 1.6 years of data, 12 test weeks, small
 > counts, filled-in wastewater weeks, and an outcome (police drug calls) that may
 > not reflect overdoses.
 
+
 # References
+
+\clearpage
+
+# References
+
+::: {#refs}
+:::
+
+
+\clearpage
 
 # Appendix
 
 The full analysis for each step is in `outputs/reports/`:
 `01_eda.pdf`, `02_lag_selection.pdf`, `03_features.pdf`, `04_models.pdf`,
 `05_forecast.pdf`. Run `source("run_all.R")` to rebuild everything.
+
+\includepdf[
+  pages=1,
+  scale=0.85,
+  pagecommand={\section*{Appendix A: ACF and PACF Plots}}
+]{outputs/figures/acf_pacf.pdf}
+
+\includepdf[
+  pages=2-,
+  scale=0.85,
+  pagecommand={}
+]{outputs/figures/acf_pacf.pdf}
+
+\clearpage
+
+## Appendix B: Residual Diagnostics
+
+```{r appendix-residuals, echo=FALSE, out.width="100%", out.height="0.85\\textheight", fig.pos="H", fig.cap="Residual time-series plots, autocorrelation functions, and residual distributions for the final selected ARIMAX models across all seven collection areas."}
+fig("Final_Models_residual_diagnostics.pdf")
+```
