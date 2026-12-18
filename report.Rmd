@@ -49,14 +49,7 @@ The focus of this study is on improving Tempe’s “Ending Opioid Overdose Perf
 md <- out("data", "processed", "model_data_lagged.rds")
 ```
 
-We matched drug-related calls for service to Tempe's wastewater collection areas
-by location and week. The modeling data has `r length(unique(md$matched_area))`
-areas and `r length(unique(md$opioid_date))` weeks
-(`r format(min(md$opioid_date), "%b %d, %Y")` to
-`r format(max(md$opioid_date), "%b %d, %Y")`), with
-`r sum(md$total_EMS_calls)` calls in total. Wastewater levels for five drugs
-(codeine, fentanyl, norfentanyl, noroxycodone, oxycodone) were log-transformed
-and lagged 0 to 4 weeks within each area.
+We matched drug-related calls for service to Tempe's wastewater collection areas by location and week. The modeling data has `r length(unique(md$matched_area))` areas and `r l ength(unique(md$opioid_date))` weeks(`r format(min(md$opioid_date), "%b %d, %Y")` to `r format(max(md$opioid_date), "%b %d, %Y")`), with `r sum(md$total_EMS_calls)` calls in total. Wastewater levels for five drugs (codeine, fentanyl, norfentanyl, noroxycodone, oxycodone) were log-transformed and lagged 0 to 4 weeks within each area.
 
 # 3. Exploratory analysis
 
@@ -70,12 +63,7 @@ fig("cat_map_tracts_and_areas.png")
 fig("cat_calls_by_area.png", "cat_weekly_calls_by_area.png")
 ```
 
-Calls are very uneven across areas. Areas 1 and 2 hold about 69% of the 1,323
-calls (means of 6.2 and 4.6 calls per week). Areas 3, 6 and 7 average about one
-call per week, while Area 4 had zero calls in 75 of 82 weeks and Area 9 had none.
-The variance-to-mean ratio was 1.14 to 1.81, so the counts are mildly
-overdispersed. About 78% of calls were community generated and 22% were started
-by officers.
+Calls are very uneven across areas. Areas 1 and 2 hold about 69% of the 1,323 calls (means of 6.2 and 4.6 calls per week). Areas 3, 6 and 7 average about one call per week, while Area 4 had zero calls in 75 of 82 weeks and Area 9 had none. The variance-to-mean ratio was 1.14 to 1.81, so the counts are mildly overdispersed. About 78% of calls were community generated and 22% were started by officers.
 
 ## Calls over time
 
@@ -87,11 +75,7 @@ fig("bivariate_p5.png")
 fig("cat_month_by_area.png", "temporal_calls_by_hour.png")
 ```
 
-Calls per week fell from 19.3 (June to December 2024) to 12.7 (2025). Areas 1 and
-2 peak in August and September and are lowest in April. The data covers 83 weeks,
-less than two yearly cycles, so a yearly seasonal term could not be estimated.
-Most calls happen between about 10 AM and 5 PM, but the models use weekly
-totals, so time of day is not used further.
+Calls per week fell from 19.3 (June to December 2024) to 12.7 (2025). Areas 1 and 2 peak in August and September and are lowest in April. The data covers 83 weeks, less than two yearly cycles, so a yearly seasonal term could not be estimated. Most calls happen between about 10 AM and 5 PM, but the models use weekly totals, so time of day is not used further.
 
 ## Wastewater drug levels
 
@@ -99,9 +83,7 @@ totals, so time of day is not used further.
 fig("cont_pnml_raw_vs_log.png")
 ```
 
-Raw drug levels are strongly right-skewed, with a few very large values. On the
-log scale, `log(1 + pnml)`, they are much closer to symmetric, so all models use
-log levels.
+Raw drug levels are strongly right-skewed, with a few very large values. On the log scale, `log(1 + pnml)`, they are much closer to symmetric, so all models use log levels.
 
 ```{r fig-drugs-miss, out.width="49%", fig.show="hold", fig.cap="Share of missing samples (left) and log drug level (right) by drug."}
 fig("cat_pct_missing_by_drug.png", "cat_logpnml_by_drug.png")
@@ -111,10 +93,7 @@ fig("cat_pct_missing_by_drug.png", "cat_logpnml_by_drug.png")
 fig("bivariate_p6.png")
 ```
 
-Heroin and 6-acetylmorphine were missing in almost all samples and xylazine in
-about 87%, so these three were dropped. The five drugs used (codeine, fentanyl,
-norfentanyl, noroxycodone, oxycodone) were missing in only 7 to 11% of samples.
-Drug levels differ a lot between areas but change little from week to week.
+Heroin and 6-acetylmorphine were missing in almost all samples and xylazine in about 87%, so these three were dropped. The five drugs used (codeine, fentanyl, norfentanyl, noroxycodone, oxycodone) were missing in only 7 to 11% of samples. Drug levels differ a lot between areas but change little from week to week.
 
 ## A first look at drugs and calls
 
@@ -124,9 +103,8 @@ fig("bivariate_p3.png")
 
 When all areas are pooled, higher drug levels go with more calls
 (Spearman rho 0.13 to 0.38 for the five drugs used). This mostly reflects differences **between** areas:
-busier areas also have higher drug levels. It does not show that a rise in drug
-levels in one area is followed by more calls there, which is what an early
-warning needs. Sections 4 to 6 test that question within each area.
+
+busier areas also have higher drug levels. It does not show that a rise in drug levels in one area is followed by more calls there, which is what an early warning needs. Sections 4 to 6 test that question within each area.
 
 # 4. Lag selection
 
@@ -216,14 +194,9 @@ fig("p3_mae_by_area.png")
 fig("p3_forecasts_test_weeks.png")
 ```
 
-Across all areas, the count model **without** wastewater forecast best
-(MAE `r sprintf("%.2f", ft$MAE_all_areas[ft$Model == "Count baseline"])` calls per week).
-Both ARIMAX models (MAE about
-`r sprintf("%.2f", mean(ft$MAE_all_areas[grepl("ARIMAX", ft$Model)]))`)
-did no better than predicting the training mean
-(`r sprintf("%.2f", ft$MAE_all_areas[ft$Model == "Training mean"])`).
-Wastewater lowered forecast error only in Areas 2 and 6, and no improvement was
-statistically meaningful.
+Across all areas, the count model **without** wastewater forecast best (MAE `r sprintf("%.2f", ft$MAE_all_areas[ft$Model == "Count baseline"])` calls per week). Both ARIMAX models (MAE about
+`r sprintf("%.2f", mean(ft$MAE_all_areas[grepl("ARIMAX", ft$Model)]))`) did no better than predicting the training mean
+(`r sprintf("%.2f", ft$MAE_all_areas[ft$Model == "Training mean"])`). Wastewater lowered forecast error only in Areas 2 and 6, and no improvement was statistically meaningful.
 
 # 7. Conclusion and limitations
 
