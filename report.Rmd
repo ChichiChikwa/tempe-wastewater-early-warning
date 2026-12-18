@@ -270,7 +270,21 @@ The count models forecast better than ARIMA in most areas: the count baseline ha
 
 In the count models, the rate ratio for the drug was below 1 in Areas 1, 2, 4 and 6. For example, in Area 2 a one-unit higher log fentanyl level three weeks earlier was followed by 28% fewer calls (rate ratio 0.72, 95% CI 0.60–0.86). Rate ratios above 1 (Areas 3, 5 and 7) were not significant. A useful early-warning signal requires higher drug levels to be followed by more calls, so these results do not support using waste water as a warning signal in this data.
 
-# Conclusion 
+# Discussion and Conclusions
+
+**Main findings** 
+
+This study asked whether opioid levels in Tempe’s wastewater can serve as an early warning for drug-related emergency calls in the same area. Three lines of evidence give the same answer: in these data, they did not. First, lag analysis found no lag between wastewater levels and calls that was consistent across areas or biomarkers; the few notable correlations were weak, based on short series, or negative. Second, although ARIMAX models with one lagged biomarker had a lower AICc than ARIMA in all seven areas, the estimated effects were mostly negative: in four of seven areas, higher drug levels were followed by *fewer* calls. Third, in one-week-ahead forecasts of the last 12 weeks, the best model was a count model without wastewater (MAE 0.98 calls per week). ARIMAX models (MAE 1.13) did no better than predicting each area’s training mean (MAE 1.12), and adding wastewater lowered forecast error only in Areas 2 and 6, without a statistically significant improvement.
+
+The better training fit of ARIMAX did not carry over to new weeks. Because each area’s biomarker and lag were selected from 25 candidates on the training data, part of that improvement likely reflects chance rather than a real signal. The positive pooled correlations seen in the exploratory analysis mainly reflect differences *between* areas (busier areas also have higher drug levels), not week-to-week changes *within* an area, which is what an early-warning system needs. Count models forecast better than ARIMA in most areas, which is consistent with the small, overdispersed weekly counts.
+
+The analysis was designed to avoid information leakage: predictors were lagged within each area using only past weeks, missing values were carried forward rather than interpolated, and models were judged on held-out weeks with rolling-origin forecasts that mirror real use. Lag selection used prewhitening and was checked by simulation, which showed that a single best lag is unreliable when the true relationship is weak. The whole analysis is reproducible: six numbered steps, run in order in fresh R sessions by one script, with package versions recorded.
+
+**Limitations.** The data cover only about 1.6 years (83 weeks), so yearly seasonality could not be modeled, and forecasts were evaluated on a single 12-week test period. Weekly counts are small, with most areas averaging 0–2 calls per week, which limits statistical power. Wastewater values were missing in some weeks and were filled from the previous week, which affected Area 3 heavily (42–77% of weeks). The outcome counts drug-related calls for service, which include police-reported drug activity and may not track overdoses. Finally, matching calls to sewer catchments by location may not reflect where the people contributing to each wastewater sample live.
+
+**Implications and future work.** These results do not show that wastewater surveillance cannot support opioid response in Tempe; they show that, with this amount of data and this outcome, no useful early-warning signal could be detected. Future work could use more years of data and several test periods, an overdose-specific outcome such as EMS naloxone administrations or emergency department visits, a single pooled model across areas to increase power, and drug levels adjusted for sewer flow or population.
+
+**Conclusion.** In this analysis for Tempe, wastewater opioid levels did not improve forecasts of drug-related calls and did not behave as an early-warning signal. A careful negative result is still useful: it shows the city what these data can and cannot support, and what data would be needed for a stronger test.
 
 
 
