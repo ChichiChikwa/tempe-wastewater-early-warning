@@ -1,0 +1,4 @@
+"Drug","Area","Prewhitened Lag","Prewhitened Correlation","Direct Correlation","Evidence"
+"fentanyl","Area 6",3,-0.362018360061759,-0.420937963605748,"Negative"
+"noroxycodone","Area 1",1,0.530189324860269,0.420291500554309,"Candidate"
+"oxycodone","Area 7",4,0.249391432124709,0.248671208078183,"Candidate"

@@ -78,10 +78,22 @@ We examined the autocorrelation and partial autocorrelation functions (ACF and P
 
 We also conducted a simulation study to evaluate how well each method identified a known lag. We generated wastewater series of 50 weeks using an AR(1) process with two levels of autocorrelation ($\phi=0.8$ and $\phi=0.3$). EMS counts were generated from a Poisson distribution, with the expected count depending on wastewater concentrations from two weeks earlier. We considered three effect sizes ($\beta=0$, $0.2$, and $0.4$) and generated 500 datasets for each combination. For each dataset, we recorded whether the direct and prewhitened methods selected the true lag of 2 weeks.
 
-## Model 
+## Lag Variables
+
+We built one analysis table with one row per area per week, covering Areas 1–7 over 84 weeks (May 27, 2024 to December 29, 2025), for 588 rows. The outcome is the number of unique drug-related calls in each area and week. While checking the merged data, we found that counting distinct `PrimaryKey` values with `n_distinct()` treated a missing key as one call. This affected 288 of 655 area-weeks (44%), so every week with no calls was recorded as one call. We therefore counted only non-missing keys. Because the merged file repeats each call once per drug, we first reduced it to one row per call. Calls with an area but no week were assigned to the Monday of their occurrence date. We then built a complete calendar of every area and week, and weeks with no calls were set to a true zero. This also added the one missing week in each area (two in Area 2), so that every series has regular weekly steps, which lagged variables and ARIMA models require.
+
+Wastewater levels were transformed with $\log(1 + \text{pnml})$ because raw levels are strongly right-skewed. When two samples existed for the same area, week and drug, we used their mean. For each of the five drugs we created lags of 0, 1, 2, 3 and 4 weeks (25 variables in total). Lags were built **within each area**, so a lag never takes a value from another area, and they use **only past weeks**, so that each predictor is known before the week it predicts. ARIMAX models cannot use a week with a missing predictor. We filled a missing week with the last observed value in the same area (carry-forward). We did not interpolate, because interpolation uses the next observed week, which would leak future information into the forecast. An indicator column records whether each value was measured or filled. Most areas needed 2–14% of weeks filled, but Area 3 needed 42–77%, depending on the drug, so its results should be read with caution.
+
+We checked that each area-week appears exactly once, and that the lag-1 value in each week equals the lag-0 value from the week before, in every area. Both checks passed, which confirms that no future values entered the predictors.
 
 
+## Statistical computing and reproducibility
 
+Each team member first wrote their analysis in a separate R Markdown file. Several of these files ran only in the author's own RStudio session, because they depended on objects already in memory (for example, a variable created earlier by hand) or on a different version of the data. Run in a fresh R session, two of them stopped with errors. We therefore reorganized the code into six numbered steps that run in order: `00_build_data` (merge calls and wastewater), `01_eda`, `02_lag_selection`, `03_features` (lagged variables), `04_models` (ARIMA and ARIMAX) and `05_forecast`, followed by the report. Each step reads its inputs from files saved by an earlier step and saves its own results to files, so no step depends on what is in memory. A single script, `run_all.R`, renders every step in a **new R session**, in order, and stops with the name of any step that fails. File paths use the `here` package, so the project runs on any computer, and `renv` records the package versions so all three of us use the same ones. This report itself only reads saved tables and figures.
+
+The weekly call counts were first written separately in three files. One copy counted missing keys as calls, and that is how the zero-week error described above entered part of the analysis. We wrote functions for repeated tasks instead of copying code: `cat_summary()` (frequency table and bar chart), `save_base()` (draws a base R plot and saves it), `carry_forward()` and `lag_vec()` (filling and lagging within an area), `fit_count()` (Poisson or negative binomial, with a fallback) and `arima_1step()` (refit and forecast one week). A next step would be to move the weekly-count code into one shared function used by every step.
+
+Rolling-origin forecasting refits every model for every test week: 7 areas $\times$ 12 weeks $\times$ 5 fitted models = 420 model fits. ARIMAX selection in Step 04 fits one model for each of 25 drug-and-lag options in every area, and is the slowest step. The full pipeline runs in about 87s on a 13-inch, M3, 2024 Macbook Air.
 
 # Results
 
@@ -213,10 +225,17 @@ ggplot(of, aes(Week)) +
   theme_minimal(base_size = 10)
 ```
 
-> **TODO (Emily):** interpretation of the coefficients and residual checks, and why
-> ARIMAX had lower AICc than ARIMA in every area.
 
-### Forecast evaluation and count models
+### Forecast evaluation and count model
+
+A better fit on the training data does not show that a model can warn of future calls. This analysis asks whether models that include wastewater forecast *new* weeks more accurately than models without it, and whether this holds for count models as well as for ARIMA-type models. All models were fit on the training weeks, from each area's first complete week to October 6, 2025. The last 12 weeks (October 13 to December 29, 2025) were held out and were not used to choose or fit any model.
+
+For each of the 12 test weeks, we refit each model on all weeks before it and forecast that one week. This mirrors how an early-warning system would be used in practice: each Monday, forecast the coming week with all data available so far. ARIMA and ARIMAX models kept the orders selected on the training weeks, and their coefficients were re-estimated at each step. Because every wastewater predictor is lagged at least one week, it is known before the week being forecast.
+
+Weekly calls are small whole numbers with many zero weeks, which ARIMA (a model for continuous, normally distributed data) does not describe well. We therefore also fit generalized linear models for counts with a log link:
+
+$$\log \mu_t = \beta_0 + \beta_1 \log(1 + y_{t-1}) + \beta_2\,\text{summer}_t \; [+\; \beta_3 x_{t-k}],$$
+where $\mu_t$ is the expected number of calls in week $t$, $y_{t-1}$ is last week's count (so the model follows the series over time, like an autoregressive term), $\text{summer}_t$ marks June to September, and $x_{t-k}$ is the area's best single drug from the ARIMAX selection at lag $k$. The *count baseline* omits $x_{t-k}$; *count + wastewater* includes it. Six models were compared on the same test weeks: the training mean (a simple guess), ARIMA, ARIMAX with one drug, ARIMAX with several drugs, the count baseline, and count + wastewater. A useful wastewater model must beat the models without wastewater.
 
 ```{r final-table}
 ft <- out("outputs", "final_comparison_table.csv")
@@ -232,17 +251,28 @@ fig("p3_mae_by_area.png")
 fig("p3_forecasts_test_weeks.png")
 ```
 
-Across all areas, the count model **without** wastewater forecast best (MAE `r sprintf("%.2f", ft$MAE_all_areas[ft$Model == "Count baseline"])` calls per week). Both ARIMAX models (MAE about
-`r sprintf("%.2f", mean(ft$MAE_all_areas[grepl("ARIMAX", ft$Model)]))`) did no better than predicting the training mean
-(`r sprintf("%.2f", ft$MAE_all_areas[ft$Model == "Training mean"])`). Wastewater lowered forecast error only in Areas 2 and 6, and no improvement was statistically meaningful.
+**Measures**
+
+| Measure | Definition | Interpretation in this study |
+|---|---|---|
+| MAE | $\frac{1}{n}\sum_t \lvert y_t - \hat y_t \rvert$ | Average forecast miss, in calls per week. MAE = 1 means forecasts were off by about one call per week. Lower is better. |
+| RMSE | $\sqrt{\frac{1}{n}\sum_t (y_t - \hat y_t)^2}$ | Like MAE, but large misses count more. Lower is better. |
+| Rate ratio | $e^{\beta_3}$ in the count model | Multiplicative change in expected calls for a 1-unit higher log drug level $k$ weeks earlier. Above 1 means more calls; below 1 means fewer. |
+
+
+
+
+Across all 84 test weeks, the best model was the **count baseline without wastewater** (MAE `r sprintf("%.2f", ft$MAE_all_areas[ft$Model == "Count baseline"])` calls per week, RMSE 1.39), followed by ARIMA (MAE 1.07). Both ARIMAX models (MAE about `r sprintf("%.2f", mean(ft$MAE_all_areas[grepl("ARIMAX", ft$Model)]))`) did no better than simply predicting each area's training mean (`r sprintf("%.2f", ft$MAE_all_areas[ft$Model == "Training mean"])`). Adding wastewater to the count model also made it slightly worse overall (MAE 1.03).
+
+Results differed by area. In **Area 2**, every wastewater model beat its baseline, and count + wastewater had the lowest error of all models (MAE 1.59, compared with 1.80 for the count baseline and 2.21 for ARIMA). In **Area 6**, wastewater lowered the error of the one-drug ARIMAX by 16% and of the count model by 20%. In Areas 1, 3, 5 and 7, adding wastewater made forecasts worse, by up to 34% for ARIMAX and 56% for the count model in Area 7. Area 4 had no calls in any test week, so every model was close to correct there. No improvement from wastewater was statistically significant.
+
+The count models forecast better than ARIMA in most areas: the count baseline had the lowest MAE in 4 of 7 areas and count + wastewater in 3, while ARIMA was never best. This fits the small, overdispersed weekly counts. ARIMAX had a lower AICc than ARIMA in every area, yet did not forecast better. The drug and lag for each area were chosen from 25 options using the training weeks, so part of the better fit is likely due to chance, and it did not carry over to new weeks.
+
+In the count models, the rate ratio for the drug was below 1 in Areas 1, 2, 4 and 6. For example, in Area 2 a one-unit higher log fentanyl level three weeks earlier was followed by 28% fewer calls (rate ratio 0.72, 95% CI 0.60–0.86). Rate ratios above 1 (Areas 3, 5 and 7) were not significant. A useful early-warning signal requires higher drug levels to be followed by more calls, so these results do not support using waste water as a warning signal in this data.
 
 # Conclusion 
 
-> **TODO (Emily):** In this data, wastewater drug levels did not work as an early
-> warning: most associations were negative, no lag was consistent, and forecasts
-> did not improve. Limitations: about 1.6 years of data, 12 test weeks, small
-> counts, filled-in wastewater weeks, and an outcome (police drug calls) that may
-> not reflect overdoses.
+
 
 # References
 
