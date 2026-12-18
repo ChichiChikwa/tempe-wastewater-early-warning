@@ -54,7 +54,7 @@ This project works towards achieving Tempe’s goals of reducing fatal opioid ov
 
 ## Data and Data Preprocessing
 
-The data was sourced from two locations: the Tempe Data website on the Biomarker Opioids (open data) webpage [@city_of_tempe_biomarker_2026] and the 2026 Data4Good Analytics Competition Kaggle [@city_of_tempe_provisional_2026_2026]. Opioid concentrations were collected from 2022 to 2026 and EMS call data was available from 2022 to 2025 with two separate datasets containing calls from 2022-2024 and calls from 2025. **We chose to pilot this study from 2024 to 2025, should we include this??**. 
+The data was sourced from two locations: the Tempe Data website on the Biomarker Opioids (open data) webpage [@city_of_tempe_biomarker_2026] and the 2026 Data4Good Analytics Competition Kaggle [@city_of_tempe_provisional_2026_2026]. Opioid concentrations were collected from 2022 to 2026 and EMS call data was available from 2022 to 2025 with two separate datasets containing calls from 2022-2024 and calls from 2025. 
 
 ```{r data-summary}
 md <- out("data", "processed", "model_data_lagged.rds")
@@ -82,10 +82,6 @@ We examined the autocorrelation and partial autocorrelation functions (ACF and P
 
 We also conducted a simulation study to evaluate how well each method identified a known lag. We generated wastewater series of 50 weeks using an AR(1) process with two levels of autocorrelation ($\phi=0.8$ and $\phi=0.3$). EMS counts were generated from a Poisson distribution, with the expected count depending on wastewater concentrations from two weeks earlier. We considered three effect sizes ($\beta=0$, $0.2$, and $0.4$) and generated 500 datasets for each combination. For each dataset, we recorded whether the direct and prewhitened methods selected the true lag of 2 weeks.
 
-## Exploratory Data Analysis
-
-### Call Characteristics
-
 ## Lag Variables
 
 We built one analysis table with one row per area per week, covering Areas 1–7 over 84 weeks (May 27, 2024 to December 29, 2025), for 588 rows. The outcome is the number of unique drug-related calls in each area and week. While checking the merged data, we found that counting distinct `PrimaryKey` values with `n_distinct()` treated a missing key as one call. This affected 288 of 655 area-weeks (44%), so every week with no calls was recorded as one call. We therefore counted only non-missing keys. Because the merged file repeats each call once per drug, we first reduced it to one row per call. Calls with an area but no week were assigned to the Monday of their occurrence date. We then built a complete calendar of every area and week, and weeks with no calls were set to a true zero. This also added the one missing week in each area (two in Area 2), so that every series has regular weekly steps, which lagged variables and ARIMA models require.
@@ -95,7 +91,7 @@ Wastewater levels were transformed with $\log(1 + \text{pnml})$ because raw leve
 We checked that each area-week appears exactly once, and that the lag-1 value in each week equals the lag-0 value from the week before, in every area. Both checks passed, which confirms that no future values entered the predictors.
 
 
-## Statistical computing and reproducibility
+## Statistical Computing: Reproducible Pipeline
 
 Each team member first wrote their analysis in a separate R Markdown file. Several of these files ran only in the author's own RStudio session, because they depended on objects already in memory (for example, a variable created earlier by hand) or on a different version of the data. Run in a fresh R session, two of them stopped with errors. We therefore reorganized the code into six numbered steps that run in order: `00_build_data` (merge calls and wastewater), `01_eda`, `02_lag_selection`, `03_features` (lagged variables), `04_models` (ARIMA and ARIMAX) and `05_forecast`, followed by the report. Each step reads its inputs from files saved by an earlier step and saves its own results to files, so no step depends on what is in memory. A single script, `run_all.R`, renders every step in a **new R session**, in order, and stops with the name of any step that fails. File paths use the `here` package, so the project runs on any computer, and `renv` records the package versions so all three of us use the same ones. This report itself only reads saved tables and figures.
 
@@ -103,10 +99,34 @@ The weekly call counts were first written separately in three files. One copy co
 
 Rolling-origin forecasting refits every model for every test week: 7 areas $\times$ 12 weeks $\times$ 5 fitted models = 420 model fits. ARIMAX selection in Step 04 fits one model for each of 25 drug-and-lag options in every area, and is the slowest step. The full pipeline runs in about 87s on a 13-inch, M3, 2024 Macbook Air.
 
+## Model
+
+Given our objective of forecasting weekly EMS calls using wastewater opioid concentrations and the temporal nature of both datasets, we considered fitting an autoregressive integrated moving average model with exogenous variables (ARIMAX), an extension of the autoregressive integrated moving average (ARIMA) model. A standard ARIMA model uses past observations (autoregressive component) and previous prediction errors (moving average component) to predict current values, incorporating differencing when the data displays non-stationarity [@wagner_using_2023]. In a previous study comparing different modeling techniques to predict ambulance call demand, ARIMA demonstrated the best forecasting performance for weekly call volumes [@al-azzani_empirical_2021], making this a good model to consider for our aims. Unlike standard ARIMA, ARIMAX allows external predictors to be incorporated into the forecasting model [@artley_time_2022]. In this study, lagged wastewater opioid concentrations serves as an external predictor of EMS calls to evaluate whether they improve predictions beyond historical EMS counts.
+
+The common study period was defined as June 3, 2024, through December 29, 2025, corresponding to the wastewater monitoring period and spanning 83 consecutive calendar weeks. The data were chronologically divided into training and testing sets using an approximately 85/15 split given the relatively short time-series, with the final 12 weeks reserved for out-of-sample forecasting evaluation [@hyndman_forecasting_2021]. Separate time-series models were developed for each collection area considering the geographic heterogeneity in both wastewater opioid concentrations and EMS call counts observed in our exploratory analyses. Within each collection area, all candidate models were fitted using the same set of training observations to ensure that Akaike Information Criterion (AICc) values were directly comparable across models. AICc was used to compare models as it balances goodness of fit and model complexity while accounting for relatively small sample sizes [@hurvich_regression_1989]. The resulting training sample consisted of 455 weekly observations across the seven collection areas. Most areas had 67 observations, with the exception of Areas 1 and 3, which had 65 and 55 observations, respectively. Both single-biomarker and multiple-biomarker ARIMAX models were developed to assess whether individual biomarkers or combinations of biomarkers provided greater predictive information.
+
+ARIMA models were first fitted to weekly EMS call counts within each collection area to establish baseline models for comparison. Three model orders must be specified when fitting an ARIMA or ARIMAX model: p, d, and q, representing the autoregressive order, differencing order, and moving average order, respectively.
+
+To determine the appropriate differencing order (d), stationarity was assessed through visual inspection of the time-series, autocorrelation function (ACF), and partial autocorrelation function (PACF) plots, alongside the Augmented Dickey–Fuller (ADF) and Kwiatkowski–Phillips–Schmidt–Shin (KPSS) tests. The `ndiffs()` function in R was also used to estimate the number of differences required to achieve stationarity. These procedures were used to determine the minimum differencing order necessary to achieve stationarity while avoiding over-differencing, which can negatively affect forecasting performance [@hyndman_automatic_2008].
+
+After determining the appropriate differencing order, the `auto.arima()` function from the forecast package in R was used to select the autoregressive (p) and moving average (q) orders [@hyndman_automatic_2008]. The function evaluated candidate models using the AICc, selecting the model with the lowest AICc. Stepwise selection and likelihood approximation were set to FALSE to ensure a more comprehensive search of candidate models given the short time-series. Seasonal components were not considered given the data only spanned approximately two yearly cycles. 
+
+ARIMAX models were fitted following the same procedure as the baseline ARIMA models, using the previously determined differencing order and the `auto.arima()` function to select the autoregressive and moving average orders. Single-biomarker ARIMAX models were first fitted using individual lagged wastewater biomarker concentrations as external predictors. The best-performing biomarker–lag combinations were identified within each collection area based on the lowest AICc.
+
+Prior to fitting multiple-biomarker ARIMAX models, potential multicollinearity among the selected lagged predictors was assessed using Spearman's rank correlation coefficient ($\rho$) as it does not require normally distributed variables and is more appropriate for nonlinear relationships. For pairs of highly correlated predictors (|$\rho$| > 0.7), the predictor associated with the lower single-biomarker model AICc was retained. The remaining predictors were subsequently incorporated into multiple-biomarker ARIMAX models for each collection area. After fitting the multiple-biomarker ARIMAX models, potential multicollinearity among the retained predictors was further assessed using variance inflation factors (VIFs), which account for linear relationships among multiple predictors that may not be detected through pairwise correlation analysis. VIF values greater than 5 were considered indicative of moderate to high multicollinearity, while values greater than 10 were considered indicative of severe multicollinearity.
+
+Within each collection area, the baseline ARIMA, best single-biomarker ARIMAX, and multiple-biomarker ARIMAX models were compared using AICc to identify the best-fitting model. Residual diagnostics were then conducted for the best-fitting model in each collection area to assess model assumptions. Residual autocorrelation was assessed using residual ACF plots and the Ljung–Box test, while constant variance and approximate normality were assessed through visual inspection of residual time-series plots and histograms, respectively. Finally, for the best model in each collection area, estimated regression coefficients and corresponding Wald tests were used to assess the direction, magnitude, and statistical significance of the associations between lagged wastewater biomarker concentrations and weekly EMS call counts.
+
+## Statistical Computing: Model Fitting and Selection
+
+One computational challenge for model fitting and model selection was the large number of ARIMAX models fitted across the seven areas. A total of 175 single-biomarker ARIMAX models were fitted to evaluate different combinations of biomarker concentrations and temporal lags. Disabling the stepwise search and approximation options in the `auto.arima()` function increased the computational burden but allowed for a more comprehensive model search and more accurate evaluation of model selection criteria. To reduce repetitive code, nested loops were used to automate model fitting across collection areas and biomarker–lag combinations, and fitted models were stored in nested lists to facilitate subsequent model comparisons and residual diagnostics. 
+To facilitate reproducibility, the analyses were conducted using R Markdown and maintained in a shared GitHub repository. Relative file paths were implemented using the `here` package to facilitate execution across different computing environments. Additionally, resulting tables and figures were saved externally and imported into the final report, eliminating the need to repeatedly fit computationally intensive models when generating the report.
+
 # Results
 
-## Call Characteristics
->>>>>>> 370e6c29c16cf6454f34a473d7fb36a7f7944bc4
+## Exploratory Data Analysis
+
+### Call Characteristics
 
 ```{r fig-map, fig.cap="Unique calls by census tract, with the wastewater catchment areas."}
 fig("cat_map_tracts_and_areas.png")
@@ -158,31 +178,6 @@ fig("bivariate_p3.png")
 
 When all areas are pooled, biomarker concentrations have a positive relationship with EMS calls (Spearman $\rho$ ranges from 0.13 to 0.38 for the five biomarkers included in analyses). All relationships are statistically significant (*p* < 0.05), but these relationships were relatively weak to moderate. Fentanyl exhibited the strongest correlation ($\rho$ = 0.38), followed by norfentanyl ($\rho$ = 0.32), while codeine exhibited the weakest correlation ($\rho$ = 0.13). These association may reflect geographic differences **between** collection areas areas where busier areas also have higher biomarker concentrations. However, these association do not show whether a rise in biomarker concentrations in wastewater in one area is followed by an increase in EMS calls, which is what an early warning system requires. We therefore test this relationship in our primary analyses.
 
-## Model 
-
-Given our objective of forecasting weekly EMS calls using wastewater opioid concentrations and the temporal nature of both datasets, we considered fitting an autoregressive integrated moving average model with exogenous variables (ARIMAX), an extension of the autoregressive integrated moving average (ARIMA) model. A standard ARIMA model uses past observations (autoregressive component) and previous prediction errors (moving average component) to predict current values, incorporating differencing when the data displays non-stationarity [@wagner_using_2023]. In a previous study comparing different modeling techniques to predict ambulance call demand, ARIMA demonstrated the best forecasting performance for weekly call volumes [@al-azzani_empirical_2021], making this a good model to consider for our aims. Unlike standard ARIMA, ARIMAX allows external predictors to be incorporated into the forecasting model [@artley_time_2022]. In this study, lagged wastewater opioid concentrations serves as an external predictor of EMS calls to evaluate whether they improve predictions beyond historical EMS counts.
-
-The common study period was defined as June 3, 2024, through December 29, 2025, corresponding to the wastewater monitoring period and spanning 83 consecutive calendar weeks. The data were chronologically divided into training and testing sets using an approximately 85/15 split given the relatively short time-series, with the final 12 weeks reserved for out-of-sample forecasting evaluation [@hyndman_forecasting_2021]. Separate time-series models were developed for each collection area considering the geographic heterogeneity in both wastewater opioid concentrations and EMS call counts observed in our exploratory analyses. Within each collection area, all candidate models were fitted using the same set of training observations to ensure that Akaike Information Criterion (AICc) values were directly comparable across models. AICc was used to compare models as it balances goodness of fit and model complexity while accounting for relatively small sample sizes [@hurvich_regression_1989]. The resulting training sample consisted of 455 weekly observations across the seven collection areas. Most areas had 67 observations, with the exception of Areas 1 and 3, which had 65 and 55 observations, respectively. Both single-biomarker and multiple-biomarker ARIMAX models were developed to assess whether individual biomarkers or combinations of biomarkers provided greater predictive information.
-
-ARIMA models were first fitted to weekly EMS call counts within each collection area to establish baseline models for comparison. Three model orders must be specified when fitting an ARIMA or ARIMAX model: p, d, and q, representing the autoregressive order, differencing order, and moving average order, respectively.
-
-To determine the appropriate differencing order (d), stationarity was assessed through visual inspection of the time-series, autocorrelation function (ACF), and partial autocorrelation function (PACF) plots, alongside the Augmented Dickey–Fuller (ADF) and Kwiatkowski–Phillips–Schmidt–Shin (KPSS) tests. The `ndiffs()` function in R was also used to estimate the number of differences required to achieve stationarity. These procedures were used to determine the minimum differencing order necessary to achieve stationarity while avoiding over-differencing, which can negatively affect forecasting performance [@hyndman_automatic_2008].
-
-After determining the appropriate differencing order, the `auto.arima()` function from the forecast package in R was used to select the autoregressive (p) and moving average (q) orders [@hyndman_automatic_2008]. The function evaluated candidate models using the AICc, selecting the model with the lowest AICc. Stepwise selection and likelihood approximation were set to FALSE to ensure a more comprehensive search of candidate models given the short time-series. Seasonal components were not considered given the data only spanned approximately two yearly cycles. 
-
-ARIMAX models were fitted following the same procedure as the baseline ARIMA models, using the previously determined differencing order and the `auto.arima()` function to select the autoregressive and moving average orders. Single-biomarker ARIMAX models were first fitted using individual lagged wastewater biomarker concentrations as external predictors. The best-performing biomarker–lag combinations were identified within each collection area based on the lowest AICc.
-
-Prior to fitting multiple-biomarker ARIMAX models, potential multicollinearity among the selected lagged predictors was assessed using Spearman's rank correlation coefficient ($\rho$) as it does not require normally distributed variables and is more appropriate for nonlinear relationships. For pairs of highly correlated predictors (|$\rho$| > 0.7), the predictor associated with the lower single-biomarker model AICc was retained. The remaining predictors were subsequently incorporated into multiple-biomarker ARIMAX models for each collection area. After fitting the multiple-biomarker ARIMAX models, potential multicollinearity among the retained predictors was further assessed using variance inflation factors (VIFs), which account for linear relationships among multiple predictors that may not be detected through pairwise correlation analysis. VIF values greater than 5 were considered indicative of moderate to high multicollinearity, while values greater than 10 were considered indicative of severe multicollinearity.
-
-Within each collection area, the baseline ARIMA, best single-biomarker ARIMAX, and multiple-biomarker ARIMAX models were compared using AICc to identify the best-fitting model. Residual diagnostics were then conducted for the best-fitting model in each collection area to assess model assumptions. Residual autocorrelation was assessed using residual ACF plots and the Ljung–Box test, while constant variance and approximate normality were assessed through visual inspection of residual time-series plots and histograms, respectively. Finally, for the best model in each collection area, estimated regression coefficients and corresponding Wald tests were used to assess the direction, magnitude, and statistical significance of the associations between lagged wastewater biomarker concentrations and weekly EMS call counts.
-
-## Computational Implementation and Reproducibility
-
-One computational challenge for model fitting and model selection was the large number of ARIMAX models fitted across the seven areas. A total of 175 single-biomarker ARIMAX models were fitted to evaluate different combinations of biomarker concentrations and temporal lags. Disabling the stepwise search and approximation options in the `auto.arima()` function increased the computational burden but allowed for a more comprehensive model search and more accurate evaluation of model selection criteria. To reduce repetitive code, nested loops were used to automate model fitting across collection areas and biomarker–lag combinations, and fitted models were stored in nested lists to facilitate subsequent model comparisons and residual diagnostics. 
-To facilitate reproducibility, the analyses were conducted using R Markdown and maintained in a shared GitHub repository. Relative file paths were implemented using the `here` package to facilitate execution across different computing environments. Additionally, resulting tables and figures were saved externally and imported into the final report, eliminating the need to repeatedly fit computationally intensive models when generating the report.
-
-# Results
-
 ## Primary Analyses
 
 ### Lag Selection and Simulation
@@ -199,7 +194,7 @@ fig("simulation_plot.png")
 
 When there was no relationship ($\beta=0$), both methods identified the correct lag approximately 20% of the time, which is expected by chance across five possible lags. Accuracy improved as the relationship became stronger and autocorrelation decreased. For the strongest effect ($\beta=0.4$), accuracy was 82–89% with higher autocorrelation and 98–99% with lower autocorrelation. Overall, the two methods performed similarly, and prewhitening did not consistently improve lag selection. This suggests that identifying a single lag can be difficult when the relationship is weak or wastewater measurements are highly autocorrelated. Since the real-world data also showed mostly weak correlations, the simulation results suggest that selecting a single lag from these data would be unreliable. This supports our conclusion of carrying the full 0-4 week lag range into model fitting.
 
-### ARIMA and ARIMAX models
+### ARIMA and ARIMAX Models
 
 ```{r stationarity-results}
 st <- out("outputs", "stationarity_tests.csv")
@@ -289,7 +284,7 @@ ggplot(of, aes(Week)) +
 ```
 
 
-### Forecast evaluation and count model
+### Forecast Evaluation and Count Models
 
 A better fit on the training data does not show that a model can warn of future calls. This analysis asks whether models that include wastewater forecast *new* weeks more accurately than models without it, and whether this holds for count models as well as for ARIMA-type models. All models were fit on the training weeks, from each area's first complete week to October 6, 2025. The last 12 weeks (October 13 to December 29, 2025) were held out and were not used to choose or fit any model.
 
@@ -314,17 +309,6 @@ fig("p3_mae_by_area.png")
 fig("p3_forecasts_test_weeks.png")
 ```
 
-**Measures**
-
-| Measure | Definition | Interpretation in this study |
-|---|---|---|
-| MAE | $\frac{1}{n}\sum_t \lvert y_t - \hat y_t \rvert$ | Average forecast miss, in calls per week. MAE = 1 means forecasts were off by about one call per week. Lower is better. |
-| RMSE | $\sqrt{\frac{1}{n}\sum_t (y_t - \hat y_t)^2}$ | Like MAE, but large misses count more. Lower is better. |
-| Rate ratio | $e^{\beta_3}$ in the count model | Multiplicative change in expected calls for a 1-unit higher log drug level $k$ weeks earlier. Above 1 means more calls; below 1 means fewer. |
-
-
-
-
 Across all 84 test weeks, the best model was the **count baseline without wastewater** (MAE `r sprintf("%.2f", ft$MAE_all_areas[ft$Model == "Count baseline"])` calls per week, RMSE 1.39), followed by ARIMA (MAE 1.07). Both ARIMAX models (MAE about `r sprintf("%.2f", mean(ft$MAE_all_areas[grepl("ARIMAX", ft$Model)]))`) did no better than simply predicting each area's training mean (`r sprintf("%.2f", ft$MAE_all_areas[ft$Model == "Training mean"])`). Adding wastewater to the count model also made it slightly worse overall (MAE 1.03).
 
 Results differed by area. In **Area 2**, every wastewater model beat its baseline, and count + wastewater had the lowest error of all models (MAE 1.59, compared with 1.80 for the count baseline and 2.21 for ARIMA). In **Area 6**, wastewater lowered the error of the one-drug ARIMAX by 16% and of the count model by 20%. In Areas 1, 3, 5 and 7, adding wastewater made forecasts worse, by up to 34% for ARIMAX and 56% for the count model in Area 7. Area 4 had no calls in any test week, so every model was close to correct there. No improvement from wastewater was statistically significant.
@@ -335,36 +319,28 @@ In the count models, the rate ratio for the drug was below 1 in Areas 1, 2, 4 an
 
 # Discussion and Conclusions
 
-**Main findings** 
+## Main Findings
+
+The negative coefficient estimates from Areas 1, 2, 4, and 6 suggest that higher wastewater opioid concentrations do not consistently precede increases in weekly EMS call counts. This raises concerns about the reliability of wastewater opioid concentrations as indicators of subsequent increases in EMS call demand and has implications for the development of an early warning system.
 
 This study asked whether opioid levels in Tempe’s wastewater can serve as an early warning for drug-related emergency calls in the same area. Three lines of evidence give the same answer: in these data, they did not. First, lag analysis found no lag between wastewater levels and calls that was consistent across areas or biomarkers; the few notable correlations were weak, based on short series, or negative. Second, although ARIMAX models with one lagged biomarker had a lower AICc than ARIMA in all seven areas, the estimated effects were mostly negative: in four of seven areas, higher drug levels were followed by *fewer* calls. Third, in one-week-ahead forecasts of the last 12 weeks, the best model was a count model without wastewater (MAE 0.98 calls per week). ARIMAX models (MAE 1.13) did no better than predicting each area’s training mean (MAE 1.12), and adding wastewater lowered forecast error only in Areas 2 and 6, without a statistically significant improvement.
 
 The better training fit of ARIMAX did not carry over to new weeks. Because each area’s biomarker and lag were selected from 25 candidates on the training data, part of that improvement likely reflects chance rather than a real signal. The positive pooled correlations seen in the exploratory analysis mainly reflect differences *between* areas (busier areas also have higher drug levels), not week-to-week changes *within* an area, which is what an early-warning system needs. Count models forecast better than ARIMA in most areas, which is consistent with the small, overdispersed weekly counts.
 
-The analysis was designed to avoid information leakage: predictors were lagged within each area using only past weeks, missing values were carried forward rather than interpolated, and models were judged on held-out weeks with rolling-origin forecasts that mirror real use. Lag selection used prewhitening and was checked by simulation, which showed that a single best lag is unreliable when the true relationship is weak. The whole analysis is reproducible: six numbered steps, run in order in fresh R sessions by one script, with package versions recorded.
+The analysis was designed to avoid information loss: predictors were lagged within each area using only past weeks, missing values were carried forward rather than interpolated. Lag selection used prewhitening and was checked by simulation, which showed that a single best lag is unreliable when the true relationship is weak. The whole analysis is reproducible: six numbered steps, run in order in fresh R sessions by one script, with package versions recorded.
 
-**Limitations.** The data cover only about 1.6 years (83 weeks), so yearly seasonality could not be modeled, and forecasts were evaluated on a single 12-week test period. Weekly counts are small, with most areas averaging 0–2 calls per week, which limits statistical power. Wastewater values were missing in some weeks and were filled from the previous week, which affected Area 3 heavily (42–77% of weeks). The outcome counts drug-related calls for service, which include police-reported drug activity and may not track overdoses. Finally, matching calls to sewer catchments by location may not reflect where the people contributing to each wastewater sample live.
+## Limitations
 
-**Implications and future work.** These results do not show that wastewater surveillance cannot support opioid response in Tempe; they show that, with this amount of data and this outcome, no useful early-warning signal could be detected. Future work could use more years of data and several test periods, an overdose-specific outcome such as EMS naloxone administrations or emergency department visits, a single pooled model across areas to increase power, and drug levels adjusted for sewer flow or population.
+The data cover only about 1.6 years (83 weeks), so yearly seasonality could not be modeled, and forecasts were evaluated on a single 12-week test period. Weekly counts are small, with most areas averaging 0–2 calls per week, which limits statistical power. Wastewater values were missing in some weeks and were filled from the previous week, which affected Area 3 heavily (42–77% of weeks). The outcome counts drug-related calls for service, which include police-reported drug activity and may not track overdoses. Finally, matching calls to sewer catchments by location may not reflect where the people contributing to each wastewater sample live.
 
-**Conclusion.** In this analysis for Tempe, wastewater opioid levels did not improve forecasts of drug-related calls and did not behave as an early-warning signal. A careful negative result is still useful: it shows the city what these data can and cannot support, and what data would be needed for a stronger test.
+ These results do not show that wastewater surveillance cannot support opioid response in Tempe; they show that, with this amount of data and this outcome, no useful early-warning signal could be detected. Future work could use more years of data and several test periods, an overdose-specific outcome such as EMS naloxone administrations or emergency department visits, a single pooled model across areas to increase power, and drug levels adjusted for sewer flow or population.
+ 
+## Conclusion
 
-
-<<<<<<< HEAD
-
-The negative coefficient estimates from Areas 1, 2, 4, and 6 suggest that higher wastewater opioid concentrations do not consistently precede increases in weekly EMS call counts. This raises concerns about the reliability of wastewater opioid concentrations as indicators of subsequent increases in EMS call demand and has implications for the development of an early warning system.
-
-
-> In this data, wastewater drug levels did not work as an early
-> warning: most associations were negative, no lag was consistent, and forecasts
-> did not improve. Limitations: about 1.6 years of data, 12 test weeks, small
-> counts, filled-in wastewater weeks, and an outcome (police drug calls) that may
-> not reflect overdoses.
-=======
->>>>>>> 370e6c29c16cf6454f34a473d7fb36a7f7944bc4
+In this analysis for Tempe, wastewater opioid levels did not improve forecasts of drug-related calls and did not behave as an early-warning signal. A careful negative result is still useful: it shows the city what these data can and cannot support, and what data would be needed for a stronger test.
 
 
-# References
+
 
 \clearpage
 
@@ -385,7 +361,7 @@ The full analysis for each step is in `outputs/reports/`:
 \includepdf[
   pages=1,
   scale=0.85,
-  pagecommand={\section*{Appendix A: ACF and PACF Plots}}
+  pagecommand={\subsection*{Appendix A: ACF and PACF Plots}}
 ]{outputs/figures/acf_pacf.pdf}
 
 \includepdf[
