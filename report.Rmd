@@ -75,7 +75,6 @@ After establishing the two linkage variables, we merged the calls dataset with t
 The subsequent modeling data has `r length(unique(md$matched_area))` areas and `r length(unique(md$opioid_date))` weeks (`r format(min(md$opioid_date), "%b %d, %Y")` to `r format(max(md$opioid_date), "%b %d, %Y")`), with `r sum(md$total_EMS_calls)` calls in total. Wastewater levels for five drugs (codeine, fentanyl, norfentanyl, noroxycodone, oxycodone) were log-transformed as the `pnml` values were strongly right skewed and lagged 0 to 4 weeks within each area.
 
 
-
 ## Lag Selection and Simulation
 For the lag selection analysis, we focused on five biomarkers: codeine, fentanyl, norfentanyl, noroxycodone, and oxycodone. We excluded 6-acetylmorphine, heroin, and xylazine due to insufficient measurements. We analyzed Areas 1–7 separately for each biomarker. However, not all area-biomarker combinations had enough consecutive observations to be included in the lag analysis, such as Area 3.
 
