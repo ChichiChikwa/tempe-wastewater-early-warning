@@ -74,6 +74,15 @@ After establishing the two linkage variables, we merged the calls dataset with t
   
 The subsequent modeling data has `r length(unique(md$matched_area))` areas and `r length(unique(md$opioid_date))` weeks (`r format(min(md$opioid_date), "%b %d, %Y")` to `r format(max(md$opioid_date), "%b %d, %Y")`), with `r sum(md$total_EMS_calls)` calls in total. Wastewater levels for five drugs (codeine, fentanyl, norfentanyl, noroxycodone, oxycodone) were log-transformed as the `pnml` values were strongly right skewed and lagged 0 to 4 weeks within each area.
 
+
+
+## Lag Selection and Simulation
+For the lag selection analysis, we focused on five biomarkers: codeine, fentanyl, norfentanyl, noroxycodone, and oxycodone. We excluded 6-acetylmorphine, heroin, and xylazine due to insufficient measurements. We analyzed Areas 1–7 separately for each biomarker. However, not all area-biomarker combinations had enough consecutive observations to be included in the lag analysis, such as Area 3.
+
+We examined the autocorrelation and partial autocorrelation functions (ACF and PACF) of the wastewater series to assess temporal dependence. Since autocorrelation within the wastewater and EMS series can make cross-correlations appear stronger than they actually are, we compared direct and prewhitened results to determine whether potential lag relationships remained after accounting for temporal dependence. To examine whether wastewater concentrations preceded EMS calls, we calculated direct and prewhitened cross-correlations at lags of 0 to 4 weeks for each area and biomarker. Positive lags indicate that wastewater concentrations precede EMS calls. Wastewater measurements were transformed using log(1 + x) to reduce skewness before conducting the time-series and lag-selection analyses. We used the longest consecutive run of observed measurements for each combination. For the direct method, we calculated cross-correlations without adjusting for autocorrelation. For prewhitening, we fitted an autoregressive (AR) model to each wastewater series, with the order selected using AIC, and applied the same filter to both the wastewater and EMS series to account for autocorrelation. Both methods required at least 20 consecutive observations, and prewhitened correlations were calculated when at least 10 complete filtered observations remained after filtering. The prewhitening analysis produced results for 27 of the 35 area-biomarker combinations. We compared the strongest correlations from the direct and prewhitened methods to identify potentially consistent lag relationships. A lag was considered a candidate when both methods selected the same positive lag and both correlations exceeded their approximate noise bands. We identified tentative results when only one correlation exceeded its noise band.
+
+We also conducted a simulation study to evaluate how well each method identified a known lag. We generated wastewater series of 50 weeks using an AR(1) process with two levels of autocorrelation ($\phi=0.8$ and $\phi=0.3$). EMS counts were generated from a Poisson distribution, with the expected count depending on wastewater concentrations from two weeks earlier. We considered three effect sizes ($\beta=0$, $0.2$, and $0.4$) and generated 500 datasets for each combination. For each dataset, we recorded whether the direct and prewhitened methods selected the true lag of 2 weeks.
+
 ## Exploratory Data Analysis
 
 ### Call Characteristics
@@ -86,12 +95,7 @@ fig("cat_map_tracts_and_areas.png")
 fig("cat_calls_by_area.png", "cat_weekly_calls_by_area.png")
 ```
 
-Calls are very uneven across areas. Areas 1 and 2 hold about 69% of the 1,323
-calls (means of 6.2 and 4.6 calls per week). Areas 3, 6 and 7 average about one
-call per week, while Area 4 had zero calls in 75 of 82 weeks and Area 9 had none.
-The variance-to-mean ratio was 1.14 to 1.81, so the counts are mildly
-overdispersed. About 78% of calls were community generated and 22% were started
-by officers.
+Calls are very uneven across areas. Areas 1 and 2 hold about 69% of the 1,323 calls (means of 6.2 and 4.6 calls per week). Areas 3, 6 and 7 average about one call per week, while Area 4 had zero calls in 75 of 82 weeks and Area 9 had none. The variance-to-mean ratio was 1.14 to 1.81, so the counts are mildly overdispersed. About 78% of calls were community generated and 22% were started by officers.
 
 ```{r fig-time, fig.cap="Weekly calls over time in each area."}
 fig("bivariate_p5.png")
@@ -113,9 +117,7 @@ totals, so time of day is not used further. There is also geographic heterogenei
 fig("cont_pnml_raw_vs_log.png")
 ```
 
-Raw drug levels are strongly right-skewed, with a few very large values. On the
-log scale, `log(1 + pnml)`, they are much closer to symmetric, so all models use
-log levels.
+Raw drug levels are strongly right-skewed, with a few very large values. On the log scale, `log(1 + pnml)`, they are much closer to symmetric, so all models use log levels.
 
 ```{r fig-drugs-miss, out.width="49%", fig.show="hold", fig.cap="Share of missing samples (left) and log drug level (right) by drug."}
 fig("cat_pct_missing_by_drug.png", "cat_logpnml_by_drug.png")
@@ -162,14 +164,19 @@ To facilitate reproducibility, the analyses were conducted using R Markdown and 
 
 ## Primary Analyses
 
-### Lag Selection
+### Lag Selection and Simulation
 
 ```{r fig-lags, out.width="49%", fig.show="hold", fig.cap="Correlation between drug level and calls 0 to 4 weeks later, within each area: prewhitened (left) and direct (right)."}
 fig("lag_heat_prewhitened.png", "lag_heat_direct.png")
 ```
 
-> **TODO (Kaya):** prewhitened cross-correlations and the simulation study.
-> Main point: no lag was consistent across areas, so lags 0 to 4 were all passed on.
+The prewhitening analysis produced results for 27 of the 35 area-biomarker combinations due to insufficient consecutive observations for the remaining combinations. Overall, most correlations were weak, with no consistent lag pattern across areas and biomarkers. The strongest positive correlation was for noroxycodone in Area 1 at lag 1 (0.42 direct; 0.53 prewhitened), although this was based on only 24 observations. Other notable findings included a weak positive oxycodone correlation in Area 7 at lag 4 (approximately 0.25) and a negative fentanyl correlation in Area 6 at lag 3 (-0.42 direct; -0.36 prewhitened). Since there was no consistent lag across areas and biomarkers, we carried all five candidate lags (0–4 weeks) forward into the modeling stage.
+
+```{r fig-simulation, fig.cap="Percentage of simulations correctly identifying the true lag of 2 weeks, by effect size and wastewater autocorrelation."}
+fig("simulation_plot.png")
+```
+
+When there was no relationship ($\beta=0$), both methods identified the correct lag approximately 20% of the time, which is expected by chance across five possible lags. Accuracy improved as the relationship became stronger and autocorrelation decreased. For the strongest effect ($\beta=0.4$), accuracy was 82–89% with higher autocorrelation and 98–99% with lower autocorrelation. Overall, the two methods performed similarly, and prewhitening did not consistently improve lag selection. This suggests that identifying a single lag can be difficult when the relationship is weak or wastewater measurements are highly autocorrelated. Since the real-world data also showed mostly weak correlations, the simulation results suggest that selecting a single lag from these data would be unreliable. This supports our conclusion of carrying the full 0-4 week lag range into model fitting.
 
 ### ARIMA and ARIMAX models
 
@@ -277,14 +284,9 @@ fig("p3_mae_by_area.png")
 fig("p3_forecasts_test_weeks.png")
 ```
 
-Across all areas, the count model **without** wastewater forecast best
-(MAE `r sprintf("%.2f", ft$MAE_all_areas[ft$Model == "Count baseline"])` calls per week).
-Both ARIMAX models (MAE about
-`r sprintf("%.2f", mean(ft$MAE_all_areas[grepl("ARIMAX", ft$Model)]))`)
-did no better than predicting the training mean
-(`r sprintf("%.2f", ft$MAE_all_areas[ft$Model == "Training mean"])`).
-Wastewater lowered forecast error only in Areas 2 and 6, and no improvement was
-statistically meaningful.
+Across all areas, the count model **without** wastewater forecast best (MAE `r sprintf("%.2f", ft$MAE_all_areas[ft$Model == "Count baseline"])` calls per week). Both ARIMAX models (MAE about
+`r sprintf("%.2f", mean(ft$MAE_all_areas[grepl("ARIMAX", ft$Model)]))`) did no better than predicting the training mean
+(`r sprintf("%.2f", ft$MAE_all_areas[ft$Model == "Training mean"])`). Wastewater lowered forecast error only in Areas 2 and 6, and no improvement was statistically meaningful.
 
 # Conclusion 
 
